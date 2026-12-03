@@ -2009,7 +2009,7 @@ def handle_codex_monitor(args: Dict[str, Any]) -> Tuple[Dict[str, Any], str]:
         "settings": load_settings(),
         "telemetry_dir": os.environ.get("CODEX_CASTOR_STATE_DIR", "~/.gemini/codex-castor"),
     }
-    lines = [f"Codex Monitor: {active_count} active, {len(tasks)} total"]
+    lines = [f"agy2codex: {active_count} active, {len(tasks)} total"]
     visible = summaries + ([selected] if selected and selected not in summaries else [])
     for task in visible:
         elapsed = task["elapsed_seconds"]
@@ -2137,7 +2137,7 @@ def handle_codex_cleanup_worktree(args: Dict[str, Any]) -> Tuple[Dict[str, Any],
 FAST_MODE_INPUT = {
     "type": "boolean",
     "description": "Optional override to enable or disable Codex Fast mode (service_tier='fast') for this round. "
-                   "Omit to use the Codex Castor Fast mode setting.",
+                   "Omit to use the agy2codex Fast mode setting.",
 }
 
 TOOL_DEFINITIONS: List[Dict[str, Any]] = [
@@ -2327,9 +2327,9 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     },
     {
         "name": "codex_monitor",
-        "title": "Codex Monitor",
+        "title": "agy2codex",
         "description": (
-            "Open the live Codex Castor monitor panel (side pane or full page in Antigravity App) "
+            "Open the live agy2codex monitor panel (side pane or full page in Antigravity App) "
             "or return a structured live snapshot of running and recent Codex tasks including "
             "effective model, reasoning effort, and current activity."
         ),
@@ -2337,8 +2337,8 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
             "ui": {"resourceUri": MONITOR_URI, "visibility": ["model", "app"]},
             "com.google.antigravity/ui": {
                 "entrypoints": [
-                    {"type": "aux_pane", "title": "Codex Monitor"},
-                    {"type": "global", "title": "Codex Monitor"},
+                    {"type": "aux_pane", "title": "agy2codex"},
+                    {"type": "global", "title": "agy2codex"},
                 ],
             },
         },
@@ -2418,15 +2418,15 @@ def read_monitor_html() -> str:
     except (OSError, UnicodeError):
         pass
     return (
-        '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>Codex Castor 监控面板</title>'
-        '</head><body><p id="message">缺少 Codex Castor 监控页面文件，请重新安装后打开监控面板。</p>'
+        '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>agy2codex 监控面板</title>'
+        '</head><body><p id="message">缺少 agy2codex 监控页面文件，请重新安装后打开监控面板。</p>'
         '<script>const normalize = value => /^(zh(-cn)?|en(-us)?)$/i.test(value?.trim())'
         ' ? value.trim().slice(0, 2).toLowerCase() : null;'
         'let lang = normalize(new URLSearchParams(location.search).get("lang"));'
         'try { lang ||= normalize(localStorage.getItem("codex-castor-lang")); } catch {}'
-        'if (lang === "en") { document.documentElement.lang = "en"; document.title = "Codex Monitor";'
+        'if (lang === "en") { document.documentElement.lang = "en"; document.title = "agy2codex Monitor";'
         'document.getElementById("message").textContent ='
-        '"Install the Codex Castor monitor HTML to open the live panel."; }</script></body></html>'
+        '"Install the agy2codex monitor HTML to open the live panel."; }</script></body></html>'
     )
 
 
@@ -2508,7 +2508,7 @@ def handle_message(msg: Dict[str, Any]) -> None:
             send_result(req_id, {"resources": [{
                 "uri": MONITOR_URI,
                 "name": "codex_castor_monitor",
-                "title": "Codex Castor Monitor",
+                "title": "agy2codex Monitor",
                 "description": "Live monitor showing Codex model, reasoning effort, elapsed time, and real-time activity.",
                 "mimeType": MONITOR_MIME,
             }]})

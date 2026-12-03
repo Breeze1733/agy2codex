@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Watch codex-castor tasks or follow a task's Codex event stream."""
+"""Watch agy2codex tasks or follow a task's Codex event stream."""
 
 import argparse
 from itertools import islice
@@ -98,7 +98,7 @@ def event_clock(value, fallback=None):
 
 def render_frame(tasks, active_count, total, color, lang):
     chinese = lang == "zh"
-    heading = paint("CODEX CASTOR · 实时监控" if chinese else "CODEX CASTOR · LIVE WATCH", "1;36", color)
+    heading = paint("AGY2CODEX · 实时监控" if chinese else "AGY2CODEX · LIVE WATCH", "1;36", color)
     now = time.strftime("%H:%M:%S", time.gmtime())
     counts = f"运行中：{active_count} · 总计：{total}" if chinese else f"Active: {active_count} · Total: {total}"
     lines = [f"{heading}  |  {counts}  |  UTC {now}"]
@@ -204,7 +204,7 @@ def round_number(task):
 
 def print_header(task, color, now, lang):
     heading = "实时追踪" if lang == "zh" else "FOLLOW"
-    label = f"CODEX CASTOR · {heading}  {clean(task['task_id'])}  r{round_number(task)}"
+    label = f"AGY2CODEX · {heading}  {clean(task['task_id'])}  r{round_number(task)}"
     print(paint(label, "1;36", color))
     location = " · ".join(clean(task[key]) for key in ("workdir", "worktree_branch") if task.get(key))
     if location:

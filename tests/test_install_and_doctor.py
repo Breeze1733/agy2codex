@@ -132,7 +132,7 @@ class ScriptTests(unittest.TestCase):
         expected = {"PreInvocation": [{
             "type": "command", "command": command, "timeout": 5,
         }]}
-        actual = read_json(self.hooks)["codex-castor"]
+        actual = read_json(self.hooks)["agy2codex"]
         self.assertEqual(actual, expected)
         transcript = self.root / "transcript.jsonl"
         transcript.touch()
@@ -154,7 +154,7 @@ class ScriptTests(unittest.TestCase):
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, target)
         (repo / "mcp" / "monitor.html").write_text(
-            "<!doctype html><title>Fixture monitor</title><p>Codex Castor Monitor</p>", encoding="utf-8",
+            "<!doctype html><title>Fixture monitor</title><p>agy2codex Monitor</p>", encoding="utf-8",
         )
         (repo / "scripts" / "statusline.py").write_text("#!/usr/bin/env python3\n", encoding="utf-8")
         return repo / "scripts" / "install.py"
@@ -225,8 +225,8 @@ class ScriptTests(unittest.TestCase):
         self.assertEqual(installed["mcpServers"]["other-mcp"], OTHER_CONFIG["mcpServers"]["other-mcp"])
         self.assertEqual(self.backup.read_bytes(), previous_config)
         installed_hooks = read_json(self.hooks)
-        self.assertIn("codex-castor", installed_hooks)
-        self.assertEqual({name: entry for name, entry in installed_hooks.items() if name != "codex-castor"}, OTHER_HOOKS)
+        self.assertIn("agy2codex", installed_hooks)
+        self.assertEqual({name: entry for name, entry in installed_hooks.items() if name != "agy2codex"}, OTHER_HOOKS)
         self.assertEqual(self.hooks_backup.read_bytes(), previous_hooks)
         self.assertTrue(self.rules.read_bytes().startswith(user_rules + b"\n\n"))
         snapshot = self.snapshot()
@@ -234,6 +234,23 @@ class ScriptTests(unittest.TestCase):
         self.assertEqual(self.snapshot(), snapshot)
         self.assertEqual(self.rules.read_text().count(START), 1)
         self.assertEqual(self.rules.read_text().count(END), 1)
+
+    def test_install_migrates_legacy_hook_and_removes_duplicate(self):
+        self.seed_user_hooks()
+        self.run_script(INSTALL)
+        installed_hooks = read_json(self.hooks)
+        legacy_hook = installed_hooks["agy2codex"]
+        for has_current_hook in (False, True):
+            with self.subTest(has_current_hook=has_current_hook):
+                existing_hooks = dict(installed_hooks if has_current_hook else OTHER_HOOKS)
+                existing_hooks["codex-castor"] = legacy_hook
+                original = json.dumps(existing_hooks).encode("utf-8")
+                self.hooks.write_bytes(original)
+
+                self.run_script(INSTALL)
+
+                self.assertEqual(read_json(self.hooks), installed_hooks)
+                self.assertEqual(self.hooks_backup.read_bytes(), original)
 
     def test_existing_markers_are_updated_without_changing_surrounding_bytes(self):
         self.gemini.mkdir()
@@ -324,6 +341,9 @@ class ScriptTests(unittest.TestCase):
         self.install_state()
         self.run_script(INSTALL, *(() if WINDOWS else ("--symlink",)))
         previous_config = self.config.read_bytes()
+        hooks = read_json(self.hooks)
+        hooks["codex-castor"] = hooks["agy2codex"]
+        self.hooks.write_text(json.dumps(hooks), encoding="utf-8")
         previous_hooks = self.hooks.read_bytes()
         result = self.run_script(INSTALL, "--uninstall")
         self.assertIn("Runtime state preserved", result.stdout)
@@ -407,7 +427,7 @@ class ScriptTests(unittest.TestCase):
         self.run_script(INSTALL, "--install-statusline")
         install_dir = self.gemini / "config" / "codex-castor"
         hooks = read_json(install_dir.parent / "hooks.json")
-        hook_command = hooks["codex-castor"]["PreInvocation"][0]["command"]
+        hook_command = hooks["agy2codex"]["PreInvocation"][0]["command"]
         settings = self.gemini / "antigravity-cli" / "settings.json"
         status_command = read_json(settings)["statusLine"]["command"]
         transcript = self.root / "转录.jsonl"
@@ -536,17 +556,20 @@ class ScriptTests(unittest.TestCase):
         self.run_script(INSTALL)
         target = self.install_dir / "hook.py"
         doctor = load_module(DOCTOR)
-        command = read_json(self.hooks)["codex-castor"]["PreInvocation"][0]["command"]
+        hook_entry = read_json(self.hooks)["agy2codex"]
+        command = hook_entry["PreInvocation"][0]["command"]
         for invalid in (
-            [], OTHER_HOOKS, {"codex-castor": {"PreInvocation": []}},
-            {"codex-castor": {"PreInvocation": [{"command": command, "type": "prompt"}]}},
-            {"codex-castor": {"PreInvocation": [{"type": "command", "command": command + ".bak"}]}},
+            [], OTHER_HOOKS, {"codex-castor": hook_entry}, {"agy2codex": {"PreInvocation": []}},
+            {"agy2codex": {"PreInvocation": [{"command": command, "type": "prompt"}]}},
+            {"agy2codex": {"PreInvocation": [{"type": "command", "command": command + ".bak"}]}},
         ):
             with self.subTest(invalid=invalid):
                 self.hooks.write_text(json.dumps(invalid), encoding="utf-8")
-                self.assertEqual(doctor.check_hooks(self.hooks, target)["status"], "FAIL")
+                result = doctor.check_hooks(self.hooks, target)
+                self.assertEqual(result["status"], "FAIL")
+                self.assertIn("agy2codex.PreInvocation", result["message"])
         handlers = [None, {"command": "'bad quoting"}, {"command": command}]
-        self.hooks.write_text(json.dumps({"codex-castor": {"PreInvocation": handlers}}), encoding="utf-8")
+        self.hooks.write_text(json.dumps({"agy2codex": {"PreInvocation": handlers}}), encoding="utf-8")
         self.assertEqual(doctor.check_hooks(self.hooks, target)["status"], "PASS")
 
         target.unlink()

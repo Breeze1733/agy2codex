@@ -28,7 +28,7 @@ ChatGPT 往往不太“讲人话”，但工程落地稳、推理可靠；Gemini
 | `codex_cancel` | 用 `task_id` 停止运行中的任务。 |
 | `codex_feedback` | 按 `task_id` 记录评分、验收结论、标签或备注，可用 `round` 指定轮次。 |
 | `codex_cleanup_worktree` | 用 `task_id` 清理该任务的托管 Git 工作树。 |
-| `codex_monitor` | 打开 Antigravity App 的 Codex Monitor，也可获取任务快照。 |
+| `codex_monitor` | 打开 Antigravity App 的 agy2codex 面板，也可获取任务快照。 |
 
 ### 模型与推理强度
 
@@ -69,7 +69,7 @@ python3 scripts/doctor.py
 
 ## 监控与任务记录
 
-在 Antigravity App 打开 **Codex Monitor**，可查看任务进度、运行模型、推理强度、用量和失败原因，也可取消任务或填写反馈。面板默认显示简体中文，可用 `EN` / `中文` 按钮切换。派发和续接的结果会自动返回，`codex_status` 适合在需要时单次查询。
+在 Antigravity App 打开 **agy2codex** 面板，可查看任务进度、运行模型、推理强度、用量和失败原因，也可取消任务或填写反馈。面板默认显示简体中文，可用 `EN` / `中文` 按钮切换。派发和续接的结果会自动返回，`codex_status` 适合在需要时单次查询。
 
 在仓库根目录可用以下命令查看实时列表、追踪指定任务或汇总历史数据。macOS 和 Linux 将 `py -3` 换成 `python3`。
 

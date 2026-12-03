@@ -68,14 +68,14 @@ class HookUnitTests(unittest.TestCase):
             os.environ.pop("CODEX_CASTOR_LANG", None)
             self.assertEqual(
                 hook.format_wakeup_summary("task", 2, meta),
-                "> **[Codex Castor 钩子 · 自动]** `task` (已完成) | `original` (`medium`) | "
+                "> **[agy2codex 钩子 · 自动]** `task` (已完成) | `original` (`medium`) | "
                 "第 2 轮（返工 1 次） | 3.00s（累计 7.00s） | 1,234 tokens（累计 5,678）",
             )
             self.assertIn("第 1 轮 | 耗时 — | tokens —", hook.format_wakeup_summary("empty", 1, {}))
             os.environ["CODEX_CASTOR_LANG"] = "en"
             self.assertEqual(
                 hook.format_wakeup_summary("task", 2, meta),
-                "> **[Codex Castor Hook · auto]** `task` (completed) | `original` (`medium`) | "
+                "> **[agy2codex Hook · auto]** `task` (completed) | `original` (`medium`) | "
                 "Round 2 (1 rework) | 3.00s (total 7.00s) | 1,234 tokens (total 5,678)",
             )
 
@@ -195,7 +195,7 @@ class HookSubprocessTests(unittest.TestCase):
         self.append(completion, completion)
         self.invoke(
             "initial",
-            markdown="> **[Codex Castor Hook · auto]** `finished` (completed) | `actual` (`high`) | Round 1 | 1.00s | 12,345 tokens",
+            markdown="> **[agy2codex Hook · auto]** `finished` (completed) | `actual` (`high`) | Round 1 | 1.00s | 12,345 tokens",
         )
         self.assertEqual(read(self.state_path())["announced"], {"finished": [1]})
         self.invoke("initial")
@@ -216,9 +216,9 @@ class HookSubprocessTests(unittest.TestCase):
         )
         self.append(*(wakeup("unknown", result("reworked", number, artifacts={})) for number in (2, 3, 2)))
         self.invoke(markdown=(
-            "> **[Codex Castor Hook · auto]** `reworked` (completed) | `round-model` (`high`) | "
+            "> **[agy2codex Hook · auto]** `reworked` (completed) | `round-model` (`high`) | "
             "Round 2 (1 rework) | 3.50s (total 12.01s) | 2,345 tokens (total 10,000)\n\n"
-            "> **[Codex Castor Hook · auto]** `reworked` (failed) | `requested` (`medium`) | "
+            "> **[agy2codex Hook · auto]** `reworked` (failed) | `requested` (`medium`) | "
             "Round 3 (2 reworks) | total 12.01s | total 10,000 tokens"
         ))
         self.assertEqual(read(self.state_path())["announced"], {"reworked": [2, 3]})
@@ -230,7 +230,7 @@ class HookSubprocessTests(unittest.TestCase):
         )
         self.append(wakeup("unknown", result("reworked", 2, artifacts={})))
         self.invoke(markdown=(
-            "> **[Codex Castor Hook · auto]** `reworked` (completed) | `unknown` (`unknown`) | "
+            "> **[agy2codex Hook · auto]** `reworked` (completed) | `unknown` (`unknown`) | "
             "Round 2 (1 rework) | 0.00s (total 1.25s) | 0 tokens (total 1,234)"
         ))
 
@@ -246,7 +246,7 @@ class HookSubprocessTests(unittest.TestCase):
             user("system continuation", source="SYSTEM"),
         )
         self.invoke(markdown=(
-            "> **[Codex Castor Hook · auto]** `fresh` (completed) | `unknown` (`unknown`) | Round 1 | 1.00s | tokens —"
+            "> **[agy2codex Hook · auto]** `fresh` (completed) | `unknown` (`unknown`) | Round 1 | 1.00s | tokens —"
         ))
         self.assertEqual(read(self.state_path())["announced"], {"fresh": [1]})
 
@@ -262,7 +262,7 @@ class HookSubprocessTests(unittest.TestCase):
         self.append(*(wakeup("unknown", result(name, number, artifacts={})) for name, number in (
             ("invalid", 1), ("unreadable", 1), ("running", 2), ("starting", 1), ("missing", 1), ("sparse", 1),
         )))
-        self.invoke(markdown="> **[Codex Castor Hook · auto]** `sparse` (unknown) | `unknown` (`unknown`) | Round 1 | duration — | tokens —")
+        self.invoke(markdown="> **[agy2codex Hook · auto]** `sparse` (unknown) | `unknown` (`unknown`) | Round 1 | duration — | tokens —")
         self.assertEqual(read(self.state_path())["announced"], {"sparse": [1]})
 
     def test_parallel_background_rounds_capture_identical_wrapped_reply_verbatim(self):
@@ -280,8 +280,8 @@ class HookSubprocessTests(unittest.TestCase):
             user("system continuation", source="SYSTEM"),
         )
         self.invoke(prompt, markdown=(
-            "> **[Codex Castor Hook · auto]** `first` (completed) | `unknown` (`unknown`) | Round 1 | 1.00s | tokens —\n\n"
-            "> **[Codex Castor Hook · auto]** `second` (completed) | `unknown` (`unknown`) | Round 1 | 1.00s | tokens —"
+            "> **[agy2codex Hook · auto]** `first` (completed) | `unknown` (`unknown`) | Round 1 | 1.00s | tokens —\n\n"
+            "> **[agy2codex Hook · auto]** `second` (completed) | `unknown` (`unknown`) | Round 1 | 1.00s | tokens —"
         ))
         state = read(self.state_path())
         self.assertEqual(state["announced"], {"first": [1], "second": [1]})
@@ -314,7 +314,7 @@ class HookSubprocessTests(unittest.TestCase):
         task = self.task("fallback")
         self.append(wakeup("unknown", result("fallback", workdir="/tmp")))
         self.invoke("original", markdown=(
-            "> **[Codex Castor Hook · auto]** `fallback` (completed) | `unknown` (`unknown`) | Round 1 | 1.00s | tokens —"
+            "> **[agy2codex Hook · auto]** `fallback` (completed) | `unknown` (`unknown`) | Round 1 | 1.00s | tokens —"
         ))
         self.invoke("original")
         self.assertEqual(self.prompts(task), {})
@@ -329,7 +329,7 @@ class HookSubprocessTests(unittest.TestCase):
         unknown = self.task("unknown-baseline")
         self.append(wakeup("unknown", result("unknown-baseline", duration_seconds=1)))
         self.invoke(markdown=(
-            "> **[Codex Castor Hook · auto]** `unknown-baseline` (completed) | `unknown` (`unknown`) | Round 1 | 1.00s | tokens —"
+            "> **[agy2codex Hook · auto]** `unknown-baseline` (completed) | `unknown` (`unknown`) | Round 1 | 1.00s | tokens —"
         ))
         self.invoke("ahead of transcript")
         self.assertEqual(self.prompts(unknown), {})
@@ -417,7 +417,7 @@ class HookSubprocessTests(unittest.TestCase):
                     call("mcp_codex-castor_codex_resume"), transcript=transcript,
                 )
                 self.invoke("original reply", conversation=method, transcript=transcript, markdown=(
-                    f"> **[Codex Castor Hook · auto]** `{discarded.parent.name}` (completed) | `unknown` (`unknown`) | "
+                    f"> **[agy2codex Hook · auto]** `{discarded.parent.name}` (completed) | `unknown` (`unknown`) | "
                     "Round 1 | 1.00s | tokens —"
                 ))
                 before = read(self.state_path(method))
@@ -459,13 +459,13 @@ class HookSubprocessTests(unittest.TestCase):
         transcript_b = self.root / "other.jsonl"
         self.append(user("baseline"), wakeup("unknown", result("only-a", artifacts={})))
         self.invoke("baseline", conversation="conv/a", markdown=(
-            "> **[Codex Castor Hook · auto]** `only-a` (completed) | `unknown` (`unknown`) | Round 1 | 1.00s | tokens —"
+            "> **[agy2codex Hook · auto]** `only-a` (completed) | `unknown` (`unknown`) | Round 1 | 1.00s | tokens —"
         ))
         self.append(
             user("unrelated message"), wakeup("unknown", result("only-b", artifacts={})), transcript=transcript_b,
         )
         self.invoke("unrelated message", conversation="conv?a", transcript=transcript_b, markdown=(
-            "> **[Codex Castor Hook · auto]** `only-b` (completed) | `unknown` (`unknown`) | Round 1 | 1.00s | tokens —"
+            "> **[agy2codex Hook · auto]** `only-b` (completed) | `unknown` (`unknown`) | Round 1 | 1.00s | tokens —"
         ))
         self.assertEqual(self.prompts(pending), {})
         self.invoke("reply to A", conversation="conv/a")

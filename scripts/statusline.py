@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render codex-castor tasks in the Antigravity CLI status line."""
+"""Render agy2codex tasks in the Antigravity CLI status line."""
 
 import json
 import os
@@ -291,7 +291,7 @@ def stdin_width():
 def demo_task():
     stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 102))
     return {
-        "task_id": "castor-observability", "status": "running", "alive": True, "round": 1,
+        "task_id": "agy2codex-observability", "status": "running", "alive": True, "round": 1,
         "round_started_at": stamp, "effective_model": "gpt-6.2-sol",
         "effective_reasoning_effort": "high", "config_model": "gpt-6.2-sol",
         "config_reasoning_effort": "xhigh", "model_source": "runtime_rollout",

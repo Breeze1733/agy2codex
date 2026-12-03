@@ -1,4 +1,4 @@
-"""Connect the Antigravity composer widget to the Castor MCP process via local CDP."""
+"""Connect the Antigravity composer widget to the agy2codex MCP process via local CDP."""
 
 from __future__ import annotations
 
@@ -333,7 +333,7 @@ class ComposerBridge:
                     pass
                 except (OSError, ValueError, RuntimeError, KeyError) as exc:
                     if not self._stopped.is_set():
-                        self.log(f"Could not attach the Castor composer: {exc}")
+                        self.log(f"Could not attach the agy2codex composer: {exc}")
             self._stopped.wait(self.poll_interval)
 
     def _attach(self, websocket_url, origin):
@@ -417,7 +417,7 @@ class ComposerBridge:
     def _evaluate(client, context_id, expression):
         result = client.send("Runtime.evaluate", {"expression": expression, "contextId": context_id})
         if result.get("exceptionDetails"):
-            raise RuntimeError("The Castor widget script raised an exception")
+            raise RuntimeError("The agy2codex widget script raised an exception")
 
     def _serve(self, client, context_id, request):
         try:

@@ -189,7 +189,7 @@ def format_wakeup_summary(task, number, meta):
     else:
         tokens_label = "tokens —"
 
-    heading = "Codex Castor 钩子 · 自动" if chinese else "Codex Castor Hook · auto"
+    heading = "agy2codex 钩子 · 自动" if chinese else "agy2codex Hook · auto"
     return (
         f"> **[{heading}]** `{task}` ({status_text(status, lang)}) | `{model}` (`{effort}`) | "
         f"{round_label} | {duration_label} | {tokens_label}"
@@ -340,5 +340,5 @@ if __name__ == "__main__":
     try:
         print(json.dumps(main() or {}))
     except Exception as exc:
-        print(f"codex-castor hook: {type(exc).__name__}", file=sys.stderr)
+        print(f"agy2codex hook: {type(exc).__name__}", file=sys.stderr)
         print("{}")

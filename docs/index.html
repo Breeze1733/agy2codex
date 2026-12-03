@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="An illustrated engineering manuscript for Codex Castor, the zero-dependency async MCP server connecting Gemini in Antigravity and local Codex CLI.">
-  <title>Codex Castor — The Engineering Manuscript</title>
+  <meta name="description" content="An illustrated engineering manuscript for agy2codex, the zero-dependency async MCP server connecting Gemini in Antigravity and local Codex CLI.">
+  <title>agy2codex — The Engineering Manuscript</title>
   <link rel="canonical" href="https://jay201368.github.io/codex-castor/">
   <link rel="alternate" hreflang="zh-CN" href="https://jay201368.github.io/codex-castor/index.zh-CN.html">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
@@ -90,7 +90,7 @@
     <header class="masthead">
       <a class="brand" href="#top">
         <svg viewBox="0 0 64 64" aria-hidden="true"><use href="#emblem"/></svg>
-        <span><strong>CODEX CASTOR</strong><small>MS. MMXXVI · ZERO-DEP MCP</small></span>
+        <span><strong>agy2codex</strong><small>MS. MMXXVI · ZERO-DEP MCP</small></span>
       </a>
       <nav class="folio-nav" aria-label="Manuscript folios">
         <a href="#architecture">Architecture</a>
@@ -113,10 +113,10 @@
           <svg class="pen-rule" viewBox="0 0 276 13" preserveAspectRatio="none" aria-hidden="true">
             <path d="M1 6C48 3 60 8 110 5S215 4 274 6M8 10Q94 8 172 9T252 8" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" filter="url(#ink-roughen)"/>
           </svg>
-          <p class="thesis">Gemini (Antigravity) writes the brief. Local Codex CLI builds, using isolated Git worktrees for parallel runs. Castor’s zero-dependency MCP stdio server returns results without polling. It records dispatch history and real user feedback so you can refine model and reasoning settings and keep improving the workflow.</p>
+          <p class="thesis">Gemini (Antigravity) writes the brief. Local Codex CLI builds, using isolated Git worktrees for parallel runs. agy2codex’s zero-dependency MCP stdio server returns results without polling. It records dispatch history and real user feedback so you can refine model and reasoning settings and keep improving the workflow.</p>
           <div class="hero-actions">
             <a class="ink-button" href="#architecture">Inspect the Architecture <span aria-hidden="true">↓</span></a>
-            <a class="ink-button light" href="#install">Install Codex Castor <span aria-hidden="true">↗</span></a>
+            <a class="ink-button light" href="#install">Install agy2codex <span aria-hidden="true">↗</span></a>
           </div>
           <p class="idle-stamp">
             <svg viewBox="0 0 260 34" preserveAspectRatio="none" aria-hidden="true">
@@ -128,7 +128,7 @@
         <figure class="hero-plate">
           <i class="nw" aria-hidden="true"></i><i class="ne" aria-hidden="true"></i>
           <i class="sw" aria-hidden="true"></i><i class="se" aria-hidden="true"></i>
-          <div class="image-field"><img src="assets/manuscript-castor.jpg" width="1536" height="1024" alt="Codex Castor manuscript illustration of an architect’s lectern with an armillary sphere and mechanical reins guiding two clockwork steeds beside parallel workshops" fetchpriority="high"></div>
+          <div class="image-field"><img src="assets/manuscript-castor.jpg" width="1536" height="1024" alt="agy2codex manuscript illustration of an architect’s lectern with an armillary sphere and mechanical reins guiding two clockwork steeds beside parallel workshops" fetchpriority="high"></div>
           <figcaption>Fig. I — Command lectern &amp; reins for two clockwork steeds</figcaption>
         </figure>
       </section>
@@ -143,7 +143,7 @@
         <header class="folio-heading">
           <p class="rubric"><span aria-hidden="true">§</span>Folio II · Tabula I</p>
           <h2 id="architecture-heading">The dual-mind architecture</h2>
-          <p>The patron and architect agree on the work. Castor sends the brief to local Codex and returns a compact result for independent review. Dispatch metrics and the user’s response help the architect refine model and reasoning choices and adapt the way they work together.</p>
+          <p>The patron and architect agree on the work. agy2codex sends the brief to local Codex and returns a compact result for independent review. Dispatch metrics and the user’s response help the architect refine model and reasoning choices and adapt the way they work together.</p>
         </header>
         <figure class="plate-frame">
           <svg class="schematic architecture-drawing" viewBox="0 0 660 524" role="img" aria-labelledby="arch-svg-title arch-svg-desc">
@@ -193,7 +193,7 @@
               <text class="annotation" x="399" y="178">spec.md</text>
               <text class="annotation red-text" x="76" y="161">Reactive<tspan x="76" dy="23">wakeup</tspan></text>
               <text class="annotation blue-text" x="591" y="198">codex_resume</text>
-              <text class="label" x="330" y="223">Codex Castor MCP Server</text>
+              <text class="label" x="330" y="223">agy2codex MCP Server</text>
               <text class="type" x="330" y="244">mcp/server.py · JSON-RPC 2.0</text>
               <text class="type" x="330" y="264">stdio · timeoutSeconds: -1</text>
               <text class="annotation blue-text" x="330" y="326">One thread per tool call</text>
@@ -264,7 +264,7 @@
             <li><h3>Dispatch in background</h3><p>Before the session’s first dispatch, check <code>~/.codex/models_cache.json</code> for available models and reasoning levels, with <code>~/.codex/config.toml</code> as fallback. Use outcomes and feedback from similar tasks to choose <code>model</code> and <code>reasoning_effort</code> and pass them explicitly to <code>codex_dispatch</code> (<code>background: "always"</code>). Start each dispatch or resume <code>toolSummary</code> with <code>[&lt;model&gt;·&lt;effort&gt;]</code>. Set <code>use_worktree: true</code> for parallel workers in one repository. Share the task ID and branch when enabled.</p></li>
             <li><h3>Yield at zero tokens</h3><p>Gemini yields while Codex works autonomously. Skip polling loops, polling timers, and sleeps.</p></li>
             <li><h3>Wake on completion</h3><p>Antigravity wakes Gemini on tool return with the JSON report and <code>git.diff_stat</code>.</p></li>
-            <li><h3>Review independently</h3><p>Inspect the diff and run the checks. Merge accepted changes before <code>codex_cleanup_worktree</code>, or send specific feedback through <code>codex_resume</code> to preserve session memory.</p><p>Report model·effort, rounds and reworks, total duration, and total tokens in the acceptance summary. After presenting any round, Gemini records the first user reply verbatim using <code>codex_feedback</code> with that <code>task_id</code> and <code>round</code>, including any rating, verdict, tags, or notes the user gives. Users can also rate or leave notes in Codex Monitor. Use this record to refine Step II’s settings and address what users found difficult in the workflow.</p></li>
+            <li><h3>Review independently</h3><p>Inspect the diff and run the checks. Merge accepted changes before <code>codex_cleanup_worktree</code>, or send specific feedback through <code>codex_resume</code> to preserve session memory.</p><p>Report model·effort, rounds and reworks, total duration, and total tokens in the acceptance summary. After presenting any round, Gemini records the first user reply verbatim using <code>codex_feedback</code> with that <code>task_id</code> and <code>round</code>, including any rating, verdict, tags, or notes the user gives. Users can also rate or leave notes in the agy2codex panel. Use this record to refine Step II’s settings and address what users found difficult in the workflow.</p></li>
           </ol>
         </div>
       </section>
@@ -394,7 +394,7 @@
           </article>
           <article class="ledger-panel" id="tool-feedback">
             <header class="instrument-title"><h3>codex_feedback</h3><span class="mode off">background: off</span></header>
-            <p>Record or update a user or reviewer’s rating, verdict, tags, or notes, or save the user’s verbatim first reply after a round. These reactions stay with the task and help you refine model and effort settings and improve the day-to-day workflow. Available to the model and Codex Monitor. Updates <code>meta.json</code> and syncs <code>telemetry.jsonl</code>, <code>telemetry.csv</code>, and <code>report.md</code>.</p>
+            <p>Record or update a user or reviewer’s rating, verdict, tags, or notes, or save the user’s verbatim first reply after a round. These reactions stay with the task and help you refine model and effort settings and improve the day-to-day workflow. Available to the model and the agy2codex panel. Updates <code>meta.json</code> and syncs <code>telemetry.jsonl</code>, <code>telemetry.csv</code>, and <code>report.md</code>.</p>
             <div class="ledger-content">
               <table class="parameters">
                 <thead><tr><th scope="col">Parameter</th><th scope="col">Use</th></tr></thead>
@@ -455,7 +455,7 @@
 }</code></pre></div>
               </div>
             </div>
-            <p class="hand-note"><svg viewBox="0 0 32 16" aria-hidden="true"><path d="M31 4Q18 18 2 6q5 0 8-4M2 6l4 7" fill="none" stroke="currentColor" stroke-linecap="round" filter="url(#ink-roughen)"/></svg>Gemini automatically saves the first reply after presenting a round. Rate or annotate the task in Codex Monitor to add context for future dispatches.</p>
+            <p class="hand-note"><svg viewBox="0 0 32 16" aria-hidden="true"><path d="M31 4Q18 18 2 6q5 0 8-4M2 6l4 7" fill="none" stroke="currentColor" stroke-linecap="round" filter="url(#ink-roughen)"/></svg>Gemini automatically saves the first reply after presenting a round. Rate or annotate the task in the agy2codex panel to add context for future dispatches.</p>
           </article>
           <article class="ledger-panel" id="tool-status">
             <header class="instrument-title"><h3>codex_status</h3><span class="mode off">background: off</span></header>
@@ -555,7 +555,7 @@
           </article>
           <article class="ledger-panel" id="tool-monitor">
             <header class="instrument-title"><h3>codex_monitor</h3><span class="mode off">background: off</span></header>
-            <p>Open Codex Monitor in the Antigravity App side panel or full-page view, or read the structured snapshot. <strong>Tasks</strong> has a live section and collapsible <strong>By Project</strong> groups for settled tasks, newest first by finish time. Cards show effective model and effort pills and show concise failure reasons when available. The server stores extracted reasons in <code>error_summary</code> and surfaces them in <code>latest_activity</code>. Open the session detail sheet for configuration, runtime, prompt history, and activity, with expanded prompt and stream views. Cancel live tasks or enter a rating, verdict, and notes inline.</p>
+            <p>Open the agy2codex panel in the Antigravity App side panel or full-page view, or read the structured snapshot. <strong>Tasks</strong> has a live section and collapsible <strong>By Project</strong> groups for settled tasks, newest first by finish time. Cards show effective model and effort pills and show concise failure reasons when available. The server stores extracted reasons in <code>error_summary</code> and surfaces them in <code>latest_activity</code>. Open the session detail sheet for configuration, runtime, prompt history, and activity, with expanded prompt and stream views. Cancel live tasks or enter a rating, verdict, and notes inline.</p>
             <p><strong>Analytics</strong> shows overall KPIs and a Model × Reasoning Effort matrix. Use outcomes and ratings from past dispatches to compare settings for real work and choose a configuration for the next task. The KPIs and matrix exclude failed tasks.</p>
             <p>For each setting, the server checks the current rollout’s <code>turn_context</code>, an explicit dispatch or resume override, the previous round, project <code>.codex/config.toml</code>, then user <code>~/.codex/config.toml</code> (or <code>$CODEX_HOME/config.toml</code>).</p>
             <div class="ledger-content">
@@ -616,7 +616,7 @@
 }</code></pre></div>
               </div>
             </div>
-            <p class="hand-note"><svg viewBox="0 0 32 16" aria-hidden="true"><path d="M31 4Q18 18 2 6q5 0 8-4M2 6l4 7" fill="none" stroke="currentColor" stroke-linecap="round" filter="url(#ink-roughen)"/></svg>Codex Monitor refreshes via <code>tools/call</code> every 1s when any task is active or the selected task is live, and every 8s when idle, at zero LLM tokens.</p>
+            <p class="hand-note"><svg viewBox="0 0 32 16" aria-hidden="true"><path d="M31 4Q18 18 2 6q5 0 8-4M2 6l4 7" fill="none" stroke="currentColor" stroke-linecap="round" filter="url(#ink-roughen)"/></svg>The agy2codex panel refreshes via <code>tools/call</code> every 1s when any task is active or the selected task is live, and every 8s when idle, at zero LLM tokens.</p>
           </article>
         </div>
       </section>
@@ -625,12 +625,12 @@
         <header class="folio-heading">
           <p class="rubric"><span aria-hidden="true">✦</span>Folio V · Tabula IV</p>
           <h2 id="worktrees-heading">Worktrees &amp; the runtime ledger</h2>
-          <p>Each managed task runs in a Git checkout on its own branch. The ledger saves specs, feedback, events, stderr, and reports by round. Castor syncs dispatch history and user feedback across <code>telemetry.jsonl</code>, <code>telemetry.csv</code>, and <code>report.md</code> to guide future model and reasoning settings and improve the workflow with use.</p>
+          <p>Each managed task runs in a Git checkout on its own branch. The ledger saves specs, feedback, events, stderr, and reports by round. agy2codex syncs dispatch history and user feedback across <code>telemetry.jsonl</code>, <code>telemetry.csv</code>, and <code>report.md</code> to guide future model and reasoning settings and improve the workflow with use.</p>
         </header>
         <figure class="plate-frame">
           <svg class="schematic vault-drawing" viewBox="0 0 620 343" role="img" aria-labelledby="vault-svg-title vault-svg-desc">
             <title id="vault-svg-title">Task records and managed Git worktrees</title>
-            <desc id="vault-svg-desc">The Castor state directory contains telemetry.jsonl, telemetry.csv, and report.md directly at its root. Under tasks, each task keeps its specs, metadata, events, logs, reports, and feedback. Under worktrees, each checkout uses a codex slash task ID branch.</desc>
+            <desc id="vault-svg-desc">The agy2codex state directory contains telemetry.jsonl, telemetry.csv, and report.md directly at its root. Under tasks, each task keeps its specs, metadata, events, logs, reports, and feedback. Under worktrees, each checkout uses a codex slash task ID branch.</desc>
             <path class="guide" d="M310 2v324M19 115h582M19 314h582m-569-302h17m-9-8v17m531-9h17m-8-8v17m-548 297h17m-9-8v17m531-9h17m-8-8v17" stroke-dasharray="3 4"/>
             <g filter="url(#ink-roughen)">
               <path class="pen paper-fill" d="M75 20q245-3 470 0l-2 90q-225 2-468 0z"/>
@@ -648,7 +648,7 @@
               </g>
             </g>
             <g text-anchor="middle">
-              <text class="label" x="310" y="44">Castor state directory</text>
+              <text class="label" x="310" y="44">agy2codex state directory</text>
               <text class="type" x="310" y="69">~/.gemini/codex-castor/</text>
               <text class="type" x="160" y="99">telemetry.jsonl</text>
               <text class="type" x="310" y="99">telemetry.csv</text>
@@ -685,7 +685,7 @@
         </header>
         <ol class="inscriptions">
           <li class="inscription">
-            <h3 id="command-title-1">Install Codex Castor</h3>
+            <h3 id="command-title-1">Install agy2codex</h3>
             <p>Clone the repository and run the installer for your operating system. Add <code>--install-statusline</code> to show active tasks below Antigravity CLI’s built-in status bar. Reload Antigravity afterward.</p>
             <p>macOS and Linux</p>
             <div class="command" data-copy-block>
@@ -710,7 +710,7 @@ py -3 scripts/install.py</code></pre>
           </li>
           <li class="inscription">
             <h3 id="command-title-3">Uninstall when needed</h3>
-            <p>Remove the installer-managed integration. On Windows run <code>py -3 scripts/install.py --uninstall</code>. Add <code>--purge-state</code> if you also want to remove saved Castor state.</p>
+            <p>Remove the installer-managed integration. On Windows run <code>py -3 scripts/install.py --uninstall</code>. Add <code>--purge-state</code> if you also want to remove saved agy2codex state.</p>
             <div class="command" data-copy-block>
               <pre><code>python3 scripts/install.py --uninstall</code></pre>
               <button type="button" class="copy-button" aria-describedby="command-title-3" data-copy-command data-copied-label="Copied ✓" data-manual-label="Selected · copy it manually" hidden>Copy</button>
@@ -720,17 +720,17 @@ py -3 scripts/install.py</code></pre>
         <p class="sr-only" aria-live="polite" data-copy-status></p>
         <aside class="security" aria-labelledby="security-heading">
           <h3 id="security-heading">Full permissions &amp; independent review</h3>
-          <p>Dispatch and resume both pass <code>--dangerously-bypass-approvals-and-sandbox</code> and <code>--dangerously-bypass-hook-trust</code> for unattended execution. Use Codex Castor in trusted local developer workspaces. Git worktrees separate checkouts while Codex retains your local user permissions. Inspect the diff and run checks independently before merging.</p>
+          <p>Dispatch and resume both pass <code>--dangerously-bypass-approvals-and-sandbox</code> and <code>--dangerously-bypass-hook-trust</code> for unattended execution. Use agy2codex in trusted local developer workspaces. Git worktrees separate checkouts while Codex retains your local user permissions. Inspect the diff and run checks independently before merging.</p>
         </aside>
       </section>
     </main>
 
     <footer class="colophon">
       <div>
-        <strong>Codex Castor</strong>
+        <strong>agy2codex</strong>
         <p><a href="https://github.com/JAY201368/codex-castor/blob/main/LICENSE">MIT</a> · <a href="index.zh-CN.html" lang="zh-CN" hreflang="zh-CN">简体中文</a> · <a href="https://github.com/JAY201368/codex-castor">GitHub ↗</a></p>
       </div>
-      <svg class="wax" viewBox="0 0 120 120" role="img" aria-label="Codex Castor wax seal, MIT, 2026">
+      <svg class="wax" viewBox="0 0 120 120" role="img" aria-label="agy2codex wax seal, MIT, 2026">
         <path d="M61 8c8-4 13 4 21 4 11-1 13 10 21 13 8 4 5 11 9 19 6 9 1 16 2 24 2 9-9 13-9 22-3 9-13 9-18 16-6 8-15 3-24 8-7 3-15-3-23-3-10 1-14-9-22-12-8-4-5-12-10-19-5-8 0-16-3-24-3-8 7-13 7-22 1-9 12-12 16-18 7-8 15-4 22-9 4-2 8-1 11 1Z" fill="url(#wax-fill)" stroke="#76271f" stroke-width="2" filter="url(#ink-roughen)"/>
         <circle cx="60" cy="59" r="43" fill="none" stroke="#e37a5b" stroke-opacity=".65" stroke-width="2"/>
         <circle cx="60" cy="59" r="40" fill="none" stroke="#64201b" stroke-opacity=".78" stroke-width="1.2" stroke-dasharray="2 2"/>
@@ -741,7 +741,7 @@ py -3 scripts/install.py</code></pre>
                  M30 24c-3 5-2 13-8 21m16-24c0 6 2 11 7 15m-6-8 7-3m-2.5 4.8h.1
                  M50.3 40.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0Z
                  M47 7.5l1.6 3.9L53 13l-4.4 1.6-1.6 3.9-1.6-3.9L41 13l4.4-1.6ZM56 21h.1"/>
-        <text fill="#ffe0ae" font-family="Georgia, serif" font-size="7.6" letter-spacing=".55"><textPath href="#wax-legend" startOffset="50%" text-anchor="middle">CODEX CASTOR · MMXXVI</textPath></text>
+        <text fill="#ffe0ae" font-family="Georgia, serif" font-size="7.6" letter-spacing=".55"><textPath href="#wax-legend" startOffset="50%" text-anchor="middle">agy2codex · MMXXVI</textPath></text>
         <text x="60" y="88" text-anchor="middle" fill="#ffe0ae" font-family="var(--display)" font-size="9">MIT · MMXXVI</text>
       </svg>
     </footer>

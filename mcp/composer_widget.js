@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const WIDGET_VERSION = "1.0.2-zh";
+  const WIDGET_VERSION = "1.0.3-zh";
   if (globalThis.__codexCastorWidget?.version === WIDGET_VERSION) return;
   globalThis.__codexCastorWidget?.dispose();
 
@@ -13,9 +13,9 @@
       quota: "Codex 配额", quotaPlan: "Codex 配额 ({plan})",
       quotaWindow: "{label}: 剩余 {remaining}%（已用 {used}%）", quotaReset: "，重置于 {time}",
       quotaEmpty: "配额不可用 — 点击刷新", quotaUnavailable: "配额不可用", refresh: "点击刷新",
-      timeout: "Castor 未响应", refreshFailed: "无法刷新配额，请重试。",
-      fastFailed: "无法保存极速模式，请重试。", connectionFailed: "无法连接到 Castor，请重试。",
-      replaced: "Castor 挂件已替换",
+      timeout: "agy2codex 未响应", refreshFailed: "无法刷新配额，请重试。",
+      fastFailed: "无法保存极速模式，请重试。", connectionFailed: "无法连接到 agy2codex，请重试。",
+      replaced: "agy2codex 挂件已替换",
     },
     en: {
       fast: "Fast", fastOn: "Fast ON", fastOff: "Fast OFF", fastMode: "Fast mode",
@@ -23,9 +23,9 @@
       quota: "Codex quota", quotaPlan: "Codex quota ({plan})",
       quotaWindow: "{label}: {remaining}% left ({used}% used)", quotaReset: ", resets {time}",
       quotaEmpty: "Quota unavailable — click to refresh", quotaUnavailable: "Quota unavailable", refresh: "Click to refresh",
-      timeout: "Castor did not respond", refreshFailed: "Could not refresh quota. Try again.",
-      fastFailed: "Could not save Fast mode. Try again.", connectionFailed: "Could not reach Castor. Try again.",
-      replaced: "Castor widget was replaced",
+      timeout: "agy2codex did not respond", refreshFailed: "Could not refresh quota. Try again.",
+      fastFailed: "Could not save Fast mode. Try again.", connectionFailed: "Could not reach agy2codex. Try again.",
+      replaced: "agy2codex widget was replaced",
     },
   };
   function resolveLocale() {

@@ -219,7 +219,7 @@ class StatuslineTests(TaskFixture):
             try:
                 process.wait(timeout=3)
                 self.assertEqual(process.returncode, 0)
-                self.assertIn("castor-observability", process.stdout.read())
+                self.assertIn("agy2codex-observability", process.stdout.read())
                 self.assertEqual(process.stderr.read(), "")
             finally:
                 if process.poll() is None:
@@ -232,7 +232,7 @@ class WatchTests(TaskFixture):
         self.task("live", config_reasoning_effort="xhigh", recent_activities=entries)
         self.task("done", status="completed", duration_seconds=15, usage={"input_tokens": 1000, "output_tokens": 5})
         output = self.run_cli("watch", "--once", "--no-color", "--lang", "en")
-        for text in ("CODEX CASTOR · LIVE WATCH", "Active: 1 · Total: 2", "● RUNNING  live  r1  01:4",
+        for text in ("AGY2CODEX · LIVE WATCH", "Active: 1 · Total: 2", "● RUNNING  live  r1  01:4",
                      "gpt-6.2-sol · high [runtime_rollout] · ≠ config.toml (xhigh)", "codex/live",
                      "Current Activity: ▶ python3 -m unittest", "prior activity 1", "prior activity 4",
                      "✓ COMPLETED  done", "00:15", "1,005 tokens"):
@@ -243,7 +243,7 @@ class WatchTests(TaskFixture):
         self.assertLess(output.index("live  r1"), output.index("done  r1"))
         self.assertNotIn("done  r1", self.run_cli("watch", "--once", "--active-only"))
         chinese = self.run_cli("watch", "--once", "--no-color")
-        for text in ("CODEX CASTOR · 实时监控", "运行中：1 · 总计：2", "● 运行中  live",
+        for text in ("AGY2CODEX · 实时监控", "运行中：1 · 总计：2", "● 运行中  live",
                      "运行中的任务", "最近完成的任务", "当前活动：▶ python3 -m unittest",
                      "✓ 已完成  done", "1,005 tokens (1,000 输入, 5 输出)"):
             self.assertIn(text, chinese)
@@ -297,7 +297,7 @@ class WatchTests(TaskFixture):
             {"type": "turn.completed", "usage": {"input_tokens": 100, "output_tokens": 12, "cached_input_tokens": 8}},
         ])
         output = self.run_cli("watch", "--follow", "done", "--no-color", "--lang", "en")
-        for text in ("FOLLOW  done  r1", "/worktree · codex/done", "gpt-6.2-sol · high [runtime_rollout]",
+        for text in ("AGY2CODEX · FOLLOW  done  r1", "/worktree · codex/done", "gpt-6.2-sol · high [runtime_rollout]",
                      "≠ config.toml (xhigh)", '[12:23:34] ▶ printf "%s" "a b"',
                      '✓ printf "%s" "a b" (exit 0)', "✗ false (exit 1)",
                      "✎ changed scripts/watch.py, notes.txt", "💬 Reviewed the output.",
@@ -306,7 +306,7 @@ class WatchTests(TaskFixture):
                 self.assertIn(text, output)
         self.assertNotIn("/bin/zsh", output)
         chinese = self.run_cli("watch", "--follow", "done", "--no-color")
-        for text in ("实时追踪  done  r1", "已耗时", "事件时间为 UTC", "✎ 已修改 scripts/watch.py, notes.txt",
+        for text in ("AGY2CODEX · 实时追踪  done  r1", "已耗时", "事件时间为 UTC", "✎ 已修改 scripts/watch.py, notes.txt",
                      "轮次已完成 · 112 tokens (100 输入, 12 输出, 8 缓存)", "✗ 失败（退出码 1）"):
             self.assertIn(text, chinese)
 
@@ -420,7 +420,7 @@ class MonitorTests(unittest.TestCase):
         for tag in ("html", "head", "title", "style", "body", "main", "script"):
             self.assertEqual(tags.count(tag), 1, tag)
         self.assertIn(("html", {"lang": "zh-CN"}), self.document.tags)
-        self.assertIn("<title>Codex Castor 监控面板</title>", self.html)
+        self.assertIn("<title>agy2codex 监控面板</title>", self.html)
         for tag, attrs in self.document.tags:
             self.assertNotIn(tag, ("base", "link", "iframe", "source"))
             self.assertFalse({"src", "srcset"} & attrs.keys())
@@ -582,7 +582,7 @@ async function verifyQuota() {
   assert.match(chip.title, /更新于 .*\\n点击刷新$/);
   setLocale("en");
   assert.equal(document.documentElement.lang, "en");
-  assert.equal(document.title, "Codex Castor Monitor");
+  assert.equal(document.title, "agy2codex Monitor");
   assert.equal(languageToggle.textContent, "中文");
   assert.equal(sectionKeys.size, 0);
   assert.equal(card.renderKey, undefined);
@@ -781,7 +781,7 @@ verifyProjectDate(0, null);
     @unittest.skipUnless(shutil.which("node"), "Node.js is required for JavaScript syntax verification")
     def test_composer_widget_bilingual_copy_and_syntax(self):
         copy = COMPOSER.read_text(encoding="utf-8")
-        for token in ('WIDGET_VERSION = "1.0.2-zh"', 'localeStorageKey = "codex-castor-lang"',
+        for token in ('WIDGET_VERSION = "1.0.3-zh"', 'localeStorageKey = "codex-castor-lang"',
                       "配额不可用 — 点击刷新", "极速模式", "极速 开", "极速 关", "刷新中…",
                       "Codex 配额 ({plan})", "无法保存极速模式，请重试。", "Fast mode",
                       "codex-castor-trigger", "codex-castor-fast-switch"):

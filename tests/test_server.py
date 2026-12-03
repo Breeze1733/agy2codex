@@ -495,17 +495,19 @@ class ServerTests(ServerHarness):
         self.assertEqual(initialized["result"]["capabilities"]["extensions"], {extension: {}})
         tools = {tool["name"]: tool for tool in self.receive(self.send("tools/list"))["result"]["tools"]}
         monitor_meta = tools["codex_monitor"]["_meta"]
+        self.assertEqual(tools["codex_monitor"]["title"], "agy2codex")
         self.assertEqual(tools["codex_monitor"]["inputSchema"]["properties"]["refresh_quota"],
                          {"type": "boolean", "default": False})
         self.assertEqual(monitor_meta["ui"], {"resourceUri": MONITOR_URI, "visibility": ["model", "app"]})
         self.assertEqual(monitor_meta["com.google.antigravity/ui"]["entrypoints"], [
-            {"type": "aux_pane", "title": "Codex Monitor"},
-            {"type": "global", "title": "Codex Monitor"},
+            {"type": "aux_pane", "title": "agy2codex"},
+            {"type": "global", "title": "agy2codex"},
         ])
         for name in ("codex_status", "codex_cancel"):
             self.assertEqual(tools[name]["_meta"]["ui"]["visibility"], ["model", "app"])
         resource, = self.receive(self.send("resources/list"))["result"]["resources"]
         self.assertEqual(resource["uri"], MONITOR_URI)
+        self.assertEqual(resource["title"], "agy2codex Monitor")
         self.assertEqual(resource["mimeType"], MONITOR_MIME)
         failure = self.receive(self.send("resources/read", {"uri": "ui://codex-castor/missing"}))
         self.assertEqual(failure["error"]["code"], -32002)
@@ -514,7 +516,10 @@ class ServerTests(ServerHarness):
             response = self.receive(self.send("resources/read", {"uri": MONITOR_URI}))
             return response["result"]["contents"][0]
 
-        self.assertTrue(read_monitor()["text"].lower().startswith("<!doctype html>"))
+        fallback = read_monitor()["text"]
+        self.assertTrue(fallback.lower().startswith("<!doctype html>"))
+        self.assertIn("<title>agy2codex 监控面板</title>", fallback)
+        self.assertIn('document.title = "agy2codex Monitor"', fallback)
         for message in ("Monitor fixture one", "Monitor fixture two"):
             html = f"<!doctype html><title>Monitor</title><p>{message}</p>"
             self.monitor_html.write_text(html, encoding="utf-8")
@@ -542,7 +547,7 @@ class ServerTests(ServerHarness):
         for _ in range(3):
             snapshot, summary = self.monitor()
             self.assertEqual(snapshot["quota"], cached)
-            self.assertEqual(summary.splitlines()[0], "Codex Monitor: 0 active, 1 total")
+            self.assertEqual(summary.splitlines()[0], "agy2codex: 0 active, 1 total")
         self.assertEqual(self.quota_calls.read_text().splitlines(), invocations)
 
     def test_monitor_refreshes_quota_synchronously_and_preserves_cache_on_error(self):

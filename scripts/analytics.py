@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Inspect and maintain Codex Castor task telemetry."""
+"""Inspect and maintain agy2codex task telemetry."""
 
 from __future__ import annotations
 
@@ -127,7 +127,7 @@ def main():
     configure_stdio()
     parser = argparse.ArgumentParser(description=__doc__)
     common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("--state-dir", type=Path, help="Override the Codex Castor state directory")
+    common.add_argument("--state-dir", type=Path, help="Override the agy2codex state directory")
     sub = parser.add_subparsers(dest="command", required=True)
 
     command = sub.add_parser("summary", parents=[common], help="Show task and model effectiveness")

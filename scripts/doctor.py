@@ -125,7 +125,7 @@ def check_hooks(hooks_path, hook_script):
         data = json.loads(hooks_path.read_text(encoding="utf-8-sig"), parse_constant=reject_json_constant)
     except (OSError, ValueError) as exc:
         return check(name, "FAIL", f"{hooks_path}: {exc}")
-    entry = data.get(INSTALL_NAMESPACE) if isinstance(data, dict) else None
+    entry = data.get(SERVER_NAME) if isinstance(data, dict) else None
     handlers = entry.get("PreInvocation") if isinstance(entry, dict) else None
     if isinstance(handlers, list):
         for handler in handlers:
@@ -133,7 +133,7 @@ def check_hooks(hooks_path, hook_script):
                 continue
             if command_targets(handler.get("command"), hook_script):
                 return check(name, "PASS", str(hooks_path))
-    return check(name, "FAIL", f"{hooks_path}: {INSTALL_NAMESPACE}.PreInvocation must reference {hook_script}")
+    return check(name, "FAIL", f"{hooks_path}: {SERVER_NAME}.PreInvocation must reference {hook_script}")
 
 
 def check_rules(path):
@@ -155,8 +155,8 @@ def check_cli_statusline(path, target):
     except (OSError, ValueError) as exc:
         return check("cli_statusline", "INFO", f"Optional status line could not be checked in {path}: {exc}")
     if command_targets(command, target, allow_bare=True):
-        return check("cli_statusline", "PASS", f"Codex Castor status line configured in {path}")
-    return check("cli_statusline", "INFO", "Optional Codex Castor status line can be installed with --install-statusline")
+        return check("cli_statusline", "PASS", f"agy2codex status line configured in {path}")
+    return check("cli_statusline", "INFO", "Optional agy2codex status line can be installed with --install-statusline")
 
 
 def read_stdout(stream, output):
@@ -217,7 +217,7 @@ def exchange(process, output):
         or not all(isinstance(tool, dict) and isinstance(tool.get("name"), str) for tool in tools)
         or {tool["name"] for tool in tools} != set(TOOL_BACKGROUNDS)
     ):
-        raise ValueError("tools/list did not return the expected Codex Castor tools")
+        raise ValueError("tools/list did not return the expected agy2codex tools")
     feedback = next(tool for tool in tools if tool["name"] == "codex_feedback")
     if feedback.get("_meta", {}).get("ui", {}).get("visibility") != ["model", "app"]:
         raise ValueError("codex_feedback must be visible to the model and app")

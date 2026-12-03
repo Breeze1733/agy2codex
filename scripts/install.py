@@ -110,15 +110,18 @@ def config_update(data, entry):
 
 def hooks_update(path, entry):
     raw, data = read_json_object(path)
-    if entry is None:
-        if INSTALL_NAMESPACE not in data:
-            return raw, None
+    changed = INSTALL_NAMESPACE != SERVER_NAME and INSTALL_NAMESPACE in data
+    if changed:
         del data[INSTALL_NAMESPACE]
-    else:
-        if json.dumps(data.get(INSTALL_NAMESPACE), sort_keys=True) == json.dumps(entry, sort_keys=True):
-            return raw, None
-        data[INSTALL_NAMESPACE] = entry
-    return raw, json_bytes(data)
+
+    if entry is None:
+        if SERVER_NAME in data:
+            del data[SERVER_NAME]
+            changed = True
+    elif json.dumps(data.get(SERVER_NAME), sort_keys=True) != json.dumps(entry, sort_keys=True):
+        data[SERVER_NAME] = entry
+        changed = True
+    return raw, json_bytes(data) if changed else None
 
 
 def statusline_update(path, target, *, uninstall, force, python=None):
@@ -155,7 +158,7 @@ def rule_span(text, path):
     if start == end == -1:
         return None
     if start == -1 or end < start or text.count(START_MARKER) != 1 or text.count(END_MARKER) != 1:
-        raise ValueError(f"Expected one complete Codex Castor marker block in {path}")
+        raise ValueError(f"Expected one complete agy2codex marker block in {path}")
     return start, end + len(END_MARKER)
 
 

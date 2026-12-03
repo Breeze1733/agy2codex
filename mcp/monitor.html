@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Codex Castor 监控面板</title>
+<title>agy2codex 监控面板</title>
 <style>
 :root {
   color-scheme: light;
@@ -280,7 +280,7 @@ code, pre { font-size: .94em; } pre { white-space: pre-wrap; overflow-wrap: anyw
         <path d="M3 18Q13 23 21 5" fill="none" stroke="currentColor" stroke-width="1.1"/>
         <path d="m9 4 1.6 4.4L15 10l-4.4 1.6L9 16l-1.6-4.4L3 10l4.4-1.6zM19 1l.9 2.6L22.5 4.5l-2.6.9L19 8l-.9-2.6-2.6-.9 2.6-.9z" fill="currentColor"/>
       </svg>
-      <h1>Codex Castor</h1><span id="preview" class="pill" data-copy="preview" hidden>预览</span>
+      <h1>agy2codex</h1><span id="preview" class="pill" data-copy="preview" hidden>预览</span>
     </div>
     <div id="masthead-actions" class="masthead-actions">
       <button id="quota-chip" type="button" class="quota-chip" hidden></button>
@@ -325,7 +325,7 @@ code, pre { font-size: .94em; } pre { white-space: pre-wrap; overflow-wrap: anyw
 "use strict";
 const I18N = {
   zh: {
-    title: "Codex Castor 监控面板",
+    title: "agy2codex 监控面板",
     switchLanguage: "切换为英文 (EN)",
     preview: "预览", tasks: "任务", analytics: "统计", view: "视图", filterTasks: "筛选任务",
     all: "全部", active: "运行中", rated: "已评分", unrated: "未评分", byProject: "按项目",
@@ -338,7 +338,7 @@ const I18N = {
     accepted: "已采纳", partial: "部分采纳", rework: "需返工", rejected: "已拒绝", abandoned: "已放弃",
     dispatch: "派发", resume: "返工",
     runtimeSource: "运行时", configSource: "配置", overrideSource: "指定覆盖",
-    previousRoundSource: "上一轮", settingsSource: "Castor 设置",
+    previousRoundSource: "上一轮", settingsSource: "agy2codex 设置",
     live: "实时", cancel: "取消", cancelTask: "取消任务", confirmCancel: "确认取消", confirmCancelAria: "确认取消",
     modelEmpty: "模型 —", fast: "极速", noPrompt: "暂无提示词记录。", unassigned: "未归类",
     totalTokens: "总 Token", elapsed: "已耗时", duration: "耗时",
@@ -376,7 +376,7 @@ const I18N = {
     changedFiles: "已修改 {n} 个文件", editingPaths: "正在编辑 {paths}", changedPaths: "已修改 {n} 个文件：{paths}",
     fileUpdate: "修改", fileAdd: "新增", fileDelete: "删除", reasoningActivity: "正在推理…",
     evaluation: "评价与反馈", firstReplies: "首条回复记录",
-    noAnalytics: "暂无统计数据。", connecting: "正在连接 Codex Castor…",
+    noAnalytics: "暂无统计数据。", connecting: "正在连接 agy2codex…",
     totalTasks: "总任务数", completionRate: "完成率", firstPassRate: "一次通过率",
     avgDuration: "平均耗时", avgRating: "平均评分", modelEffort: "模型 × 推理强度",
     taskCount: "任务数", avgTime: "平均耗时", avgTokens: "平均 Token", reworkRate: "返工率",
@@ -390,7 +390,7 @@ const I18N = {
     initFailed: "监控面板初始化失败。",
   },
   en: {
-    title: "Codex Castor Monitor",
+    title: "agy2codex Monitor",
     switchLanguage: "Switch to Simplified Chinese (中文)",
     preview: "Preview", tasks: "Tasks", analytics: "Analytics", view: "View", filterTasks: "Filter tasks",
     all: "All", active: "Active", rated: "Rated", unrated: "Unrated", byProject: "By Project",
@@ -403,7 +403,7 @@ const I18N = {
     accepted: "Accepted", partial: "Partial", rework: "Rework", rejected: "Rejected", abandoned: "Abandoned",
     dispatch: "Dispatch", resume: "Resume",
     runtimeSource: "runtime", configSource: "config", overrideSource: "override",
-    previousRoundSource: "previous round", settingsSource: "castor settings",
+    previousRoundSource: "previous round", settingsSource: "agy2codex settings",
     live: "Live", cancel: "Cancel", cancelTask: "Cancel task", confirmCancel: "Confirm", confirmCancelAria: "Confirm cancel",
     modelEmpty: "Model —", fast: "Fast", noPrompt: "No prompt recorded.", unassigned: "Unassigned",
     totalTokens: "Total tokens", elapsed: "Elapsed time", duration: "Duration",
@@ -441,7 +441,7 @@ const I18N = {
     changedFiles: "Changed {n} files", editingPaths: "editing {paths}", changedPaths: "changed {n} file(s): {paths}",
     fileUpdate: "update", fileAdd: "add", fileDelete: "delete", reasoningActivity: "reasoning...",
     evaluation: "Evaluation", firstReplies: "First replies",
-    noAnalytics: "No analytics available.", connecting: "Connecting to Codex Castor…",
+    noAnalytics: "No analytics available.", connecting: "Connecting to agy2codex…",
     totalTasks: "Total tasks", completionRate: "Completion rate", firstPassRate: "First-pass rate",
     avgDuration: "Avg duration", avgRating: "Avg rating", modelEffort: "Model × Reasoning Effort",
     taskCount: "Tasks", avgTime: "Avg Time", avgTokens: "Avg Tokens", reworkRate: "Rework Rate",
@@ -2075,12 +2075,12 @@ function demoTasks(language = locale) {
       activity = localized[i][2] ?? activity;
     }
     const start = ago(seconds + i * 570);
-    const project = ["codex-castor", "codex-castor", "HikariDaily", "telemetry-lab"][i];
+    const project = ["agy2codex", "agy2codex", "HikariDaily", "telemetry-lab"][i];
     const usage = {input_tokens: input, cached_input_tokens: cached, output_tokens: output,
       reasoning_output_tokens: Math.floor(output / 3), total_tokens: input + output};
     return {task_id: id, task_title: title, prompt_preview: prompt, task_summary: prompt,
       round: i === 1 ? 2 : 1, rework_count: i === 1 ? 1 : 0, status, alive: status === "running",
-      current_activity: activity, latest_activity: {kind, text: activity}, session_id: "castor-demo-0" + (i + 1),
+      current_activity: activity, latest_activity: {kind, text: activity}, session_id: "agy2codex-demo-0" + (i + 1),
       effective_model: "gpt-6.2-sol", effective_reasoning_effort: i === 1 ? "xhigh" : "high",
       model_source: "runtime_rollout", reasoning_effort_source: i === 1 ? "override" : "config",
       config_model: "gpt-6.2-sol", config_reasoning_effort: "high", project, requested_workdir: "/workspace/" + project, workdir: "/workspace/" + project,
@@ -2245,7 +2245,7 @@ if (preview) {
 } else {
   render();
   post({id: 1, method: "ui/initialize", params: {
-    appInfo: {name: "codex-castor-monitor", version: "1.2.0"},
+    appInfo: {name: "agy2codex-monitor", version: "1.2.0"},
     appCapabilities: {availableDisplayModes: ["inline"]}, protocolVersion: protocol,
   }});
 }

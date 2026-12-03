@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Codex Castor 工程手稿图解：通过零依赖异步 MCP，将 Antigravity 中的 Gemini 与本地 Codex CLI 串联为架构师与执行者的异步协作流。">
-  <title>Codex Castor · 异步双脑编排手稿</title>
+  <meta name="description" content="agy2codex 工程手稿图解：通过零依赖异步 MCP，将 Antigravity 中的 Gemini 与本地 Codex CLI 串联为架构师与执行者的异步协作流。">
+  <title>agy2codex · 异步双脑编排手稿</title>
   <link rel="canonical" href="https://jay201368.github.io/codex-castor/index.zh-CN.html">
   <link rel="alternate" hreflang="en" href="https://jay201368.github.io/codex-castor/">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
@@ -92,7 +92,7 @@
     <header class="masthead">
       <a class="brand" href="#top">
         <svg viewBox="0 0 64 64" aria-hidden="true"><use href="#emblem"/></svg>
-        <span><strong>CODEX CASTOR</strong><small>MS. MMXXVI · 零依赖 MCP</small></span>
+        <span><strong>agy2codex</strong><small>MS. MMXXVI · 零依赖 MCP</small></span>
       </a>
       <nav class="folio-nav" aria-label="手稿各卷">
         <a href="#architecture">系统架构</a>
@@ -115,7 +115,7 @@
           <svg class="pen-rule" viewBox="0 0 276 13" preserveAspectRatio="none" aria-hidden="true">
             <path d="M1 6C48 3 60 8 110 5S215 4 274 6M8 10Q94 8 172 9T252 8" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" filter="url(#ink-roughen)"/>
           </svg>
-          <p class="thesis">Gemini 在 Antigravity 中拟定规格，本地 Codex CLI 负责实现，并行任务使用独立 Git 工作树。Castor 的零依赖 MCP stdio 服务端无需轮询便能交回结果。它记录派发历史与真实用户反馈，帮助你在实践中调优模型和推理强度，持续改善协作体验。</p>
+          <p class="thesis">Gemini 在 Antigravity 中拟定规格，本地 Codex CLI 负责实现，并行任务使用独立 Git 工作树。agy2codex 的零依赖 MCP stdio 服务端无需轮询便能交回结果。它记录派发历史与真实用户反馈，帮助你在实践中调优模型和推理强度，持续改善协作体验。</p>
           <div class="hero-actions">
             <a class="ink-button" href="#architecture">查看系统架构 <span aria-hidden="true">↓</span></a>
             <a class="ink-button light" href="#install">快速安装 <span aria-hidden="true">↗</span></a>
@@ -130,7 +130,7 @@
         <figure class="hero-plate">
           <i class="nw" aria-hidden="true"></i><i class="ne" aria-hidden="true"></i>
           <i class="sw" aria-hidden="true"></i><i class="se" aria-hidden="true"></i>
-          <div class="image-field"><img src="assets/manuscript-castor.jpg" width="1536" height="1024" alt="Codex Castor 手稿插图，架构师的星仪指挥台以机械缰绳引导两匹机械骏马，旁设并行工坊" fetchpriority="high"></div>
+          <div class="image-field"><img src="assets/manuscript-castor.jpg" width="1536" height="1024" alt="agy2codex 手稿插图，架构师的星仪指挥台以机械缰绳引导两匹机械骏马，旁设并行工坊" fetchpriority="high"></div>
           <figcaption>图一 · 星仪控缰：指挥台驯驭工坊的机械骏马</figcaption>
         </figure>
       </section>
@@ -145,7 +145,7 @@
         <header class="folio-heading">
           <p class="rubric"><span aria-hidden="true">§</span>卷二 · 图版壹</p>
           <h2 id="architecture-heading">双脑协作架构</h2>
-          <p>架构师先与用户敲定目标与方案。Castor 将规格交给本地 Codex，再带回精简结果供架构师独立验收。派发指标和用户对结果的回应，帮助架构师改进模型与推理强度的选择，并调整协作方式。</p>
+          <p>架构师先与用户敲定目标与方案。agy2codex 将规格交给本地 Codex，再带回精简结果供架构师独立验收。派发指标和用户对结果的回应，帮助架构师改进模型与推理强度的选择，并调整协作方式。</p>
         </header>
         <figure class="plate-frame">
           <svg class="schematic architecture-drawing" viewBox="0 0 660 524" role="img" aria-labelledby="arch-svg-title arch-svg-desc">
@@ -195,7 +195,7 @@
               <text class="annotation" x="418" y="178">任务规格 spec.md</text>
               <text class="annotation red-text" x="76" y="161">完成后<tspan x="76" dy="23">唤醒</tspan></text>
               <text class="annotation blue-text" x="591" y="198">续接会话</text>
-              <text class="label" x="330" y="223">Codex Castor MCP 服务端</text>
+              <text class="label" x="330" y="223">agy2codex MCP 服务端</text>
               <text class="type" x="330" y="244">mcp/server.py · JSON-RPC 2.0</text>
               <text class="type" x="330" y="264">stdio · timeoutSeconds: -1</text>
               <text class="annotation blue-text" x="330" y="326">每个工具调用独占一个线程</text>
@@ -266,7 +266,7 @@
             <li><h3>后台派发</h3><p>会话首次派发前，从 <code>~/.codex/models_cache.json</code> 读取可用模型及推理等级，缓存不可用时查阅 <code>~/.codex/config.toml</code>。参考同类任务的结果和反馈，选择 <code>model</code> 和 <code>reasoning_effort</code>，显式传入 <code>codex_dispatch</code>（<code>background: "always"</code>）。每次派发或续接的 <code>toolSummary</code> 都以 <code>[&lt;model&gt;·&lt;effort&gt;]</code> 开头。同一仓库有多个并行执行者时，设置 <code>use_worktree: true</code>。向用户同步任务 ID 和启用工作树时的分支。</p></li>
             <li><h3>零 token 等待</h3><p>Codex 在后台自主编码并执行验证；Gemini 结束本轮等待，不轮询状态、不设休眠也不开定时检查。</p></li>
             <li><h3>完成即唤醒</h3><p>Codex 执行结束后，Antigravity 自动唤醒 Gemini，交回结构化 JSON 报告与 <code>git.diff_stat</code> 摘要。</p></li>
-            <li><h3>独立验收</h3><p>检查真实 diff 并独立运行验证命令。验收通过后先合并改动，再调用 <code>codex_cleanup_worktree</code> 清理。需要返工时，用 <code>codex_resume</code> 发送具体修改意见，沿用原会话上下文。</p><p>在验收摘要中列出模型与推理强度、总轮次与返工次数、累计耗时及 token 总量。汇报任一轮结果后，Gemini 会用对应的 <code>task_id</code> 和 <code>round</code> 调用 <code>codex_feedback</code>，逐字记录用户的首条回复，包括其中的评分、评审结论、标签或备注。用户也可直接在 Codex Monitor 评分或填写备注。用这些记录调整第二步的配置，并解决用户在协作中遇到的问题。</p></li>
+            <li><h3>独立验收</h3><p>检查真实 diff 并独立运行验证命令。验收通过后先合并改动，再调用 <code>codex_cleanup_worktree</code> 清理。需要返工时，用 <code>codex_resume</code> 发送具体修改意见，沿用原会话上下文。</p><p>在验收摘要中列出模型与推理强度、总轮次与返工次数、累计耗时及 token 总量。汇报任一轮结果后，Gemini 会用对应的 <code>task_id</code> 和 <code>round</code> 调用 <code>codex_feedback</code>，逐字记录用户的首条回复，包括其中的评分、评审结论、标签或备注。用户也可直接在 agy2codex 面板 评分或填写备注。用这些记录调整第二步的配置，并解决用户在协作中遇到的问题。</p></li>
           </ol>
         </div>
       </section>
@@ -396,7 +396,7 @@
           </article>
           <article class="ledger-panel" id="tool-feedback">
             <header class="instrument-title"><h3>codex_feedback</h3><span class="mode off">background: off</span></header>
-            <p>记录或更新用户或评审者的评分、评审结论、标签及备注，也可逐字保存一轮结束后用户的首条回复。这些反馈随任务留存，为调优模型与推理强度、改善日常协作体验提供依据。模型和 Codex Monitor 均可调用。更新 <code>meta.json</code> 并同步 <code>telemetry.jsonl</code>、<code>telemetry.csv</code> 与 <code>report.md</code>。</p>
+            <p>记录或更新用户或评审者的评分、评审结论、标签及备注，也可逐字保存一轮结束后用户的首条回复。这些反馈随任务留存，为调优模型与推理强度、改善日常协作体验提供依据。模型和 agy2codex 面板 均可调用。更新 <code>meta.json</code> 并同步 <code>telemetry.jsonl</code>、<code>telemetry.csv</code> 与 <code>report.md</code>。</p>
             <div class="ledger-content">
               <table class="parameters">
                 <thead><tr><th scope="col">参数</th><th scope="col">用途</th></tr></thead>
@@ -457,7 +457,7 @@
 }</code></pre></div>
               </div>
             </div>
-            <p class="hand-note"><svg viewBox="0 0 32 16" aria-hidden="true"><path d="M31 4Q18 18 2 6q5 0 8-4M2 6l4 7" fill="none" stroke="currentColor" stroke-linecap="round" filter="url(#ink-roughen)"/></svg>Gemini 汇报一轮结果后会自动保存用户的首条回复。也可在 Codex Monitor 中评分或填写备注，为后续派发补充参考。</p>
+            <p class="hand-note"><svg viewBox="0 0 32 16" aria-hidden="true"><path d="M31 4Q18 18 2 6q5 0 8-4M2 6l4 7" fill="none" stroke="currentColor" stroke-linecap="round" filter="url(#ink-roughen)"/></svg>Gemini 汇报一轮结果后会自动保存用户的首条回复。也可在 agy2codex 面板 中评分或填写备注，为后续派发补充参考。</p>
           </article>
           <article class="ledger-panel" id="tool-status">
             <header class="instrument-title"><h3>codex_status</h3><span class="mode off">background: off</span></header>
@@ -557,7 +557,7 @@
           </article>
           <article class="ledger-panel" id="tool-monitor">
             <header class="instrument-title"><h3>codex_monitor</h3><span class="mode off">background: off</span></header>
-            <p>在 Antigravity App 侧栏或整页打开 Codex Monitor，也可读取结构化快照。<strong>Tasks（任务）</strong> 包含运行中区域，已结束的任务在可折叠的 <strong>By Project（按项目）</strong> 分组中按结束时间从近到远排列。任务卡片以标签展示实际使用的模型与推理强度，并在可用时显示简明的失败原因。服务端将提取的原因写入 <code>error_summary</code>，并通过 <code>latest_activity</code> 返回。打开会话详情可查看配置、运行数据、提示词历史和活动，提示词与活动流可展开阅读。可直接取消运行中的任务，或填写评分、评审结论和备注。</p>
+            <p>在 Antigravity App 侧栏或整页打开 agy2codex 面板，也可读取结构化快照。<strong>Tasks（任务）</strong> 包含运行中区域，已结束的任务在可折叠的 <strong>By Project（按项目）</strong> 分组中按结束时间从近到远排列。任务卡片以标签展示实际使用的模型与推理强度，并在可用时显示简明的失败原因。服务端将提取的原因写入 <code>error_summary</code>，并通过 <code>latest_activity</code> 返回。打开会话详情可查看配置、运行数据、提示词历史和活动，提示词与活动流可展开阅读。可直接取消运行中的任务，或填写评分、评审结论和备注。</p>
             <p><strong>Analytics（分析）</strong> 展示总体关键指标与模型 × 推理强度矩阵。参考历史派发的实际结果和评分，比较不同配置在真实任务中的表现，为下一次任务选择配置。两种统计均排除失败任务。</p>
             <p>服务端逐项确定实际值，依次查找当前轮 rollout 的 <code>turn_context</code>、派发或续接时显式传入的值、上一轮的值、项目的 <code>.codex/config.toml</code> 和用户的 <code>~/.codex/config.toml</code>（或 <code>$CODEX_HOME/config.toml</code>）。</p>
             <div class="ledger-content">
@@ -618,7 +618,7 @@
 }</code></pre></div>
               </div>
             </div>
-            <p class="hand-note"><svg viewBox="0 0 32 16" aria-hidden="true"><path d="M31 4Q18 18 2 6q5 0 8-4M2 6l4 7" fill="none" stroke="currentColor" stroke-linecap="round" filter="url(#ink-roughen)"/></svg>有任务运行或当前选中的任务仍在运行时，Codex Monitor 经 <code>tools/call</code> 每 1 秒刷新，空闲时每 8 秒刷新，不消耗模型 token。</p>
+            <p class="hand-note"><svg viewBox="0 0 32 16" aria-hidden="true"><path d="M31 4Q18 18 2 6q5 0 8-4M2 6l4 7" fill="none" stroke="currentColor" stroke-linecap="round" filter="url(#ink-roughen)"/></svg>有任务运行或当前选中的任务仍在运行时，agy2codex 面板 经 <code>tools/call</code> 每 1 秒刷新，空闲时每 8 秒刷新，不消耗模型 token。</p>
           </article>
         </div>
       </section>
@@ -627,12 +627,12 @@
         <header class="folio-heading">
           <p class="rubric"><span aria-hidden="true">✦</span>卷五 · 图版肆</p>
           <h2 id="worktrees-heading">工作树与运行记录</h2>
-          <p>启用托管工作树后，每项任务在独立的 Git 工作树与分支中执行。账本按轮次保存规格、反馈、事件、stderr 与报告。Castor 将派发历史和用户反馈同步到 <code>telemetry.jsonl</code>、<code>telemetry.csv</code> 和 <code>report.md</code>，为后续选择模型与推理强度提供依据，也让协作流程随使用不断改进。</p>
+          <p>启用托管工作树后，每项任务在独立的 Git 工作树与分支中执行。账本按轮次保存规格、反馈、事件、stderr 与报告。agy2codex 将派发历史和用户反馈同步到 <code>telemetry.jsonl</code>、<code>telemetry.csv</code> 和 <code>report.md</code>，为后续选择模型与推理强度提供依据，也让协作流程随使用不断改进。</p>
         </header>
         <figure class="plate-frame">
           <svg class="schematic vault-drawing" viewBox="0 0 620 343" role="img" aria-labelledby="vault-svg-title vault-svg-desc">
             <title id="vault-svg-title">任务记录与托管 Git 工作树</title>
-            <desc id="vault-svg-desc">Castor 状态根目录直接存放 telemetry.jsonl、telemetry.csv 和 report.md。tasks 下的每项任务保留规格、元数据、事件、日志、报告和反馈。worktrees 下的各工作树使用带 codex 前缀和任务 ID 的独立分支。</desc>
+            <desc id="vault-svg-desc">agy2codex 状态根目录直接存放 telemetry.jsonl、telemetry.csv 和 report.md。tasks 下的每项任务保留规格、元数据、事件、日志、报告和反馈。worktrees 下的各工作树使用带 codex 前缀和任务 ID 的独立分支。</desc>
             <path class="guide" d="M310 2v324M19 115h582M19 314h582m-569-302h17m-9-8v17m531-9h17m-8-8v17m-548 297h17m-9-8v17m531-9h17m-8-8v17" stroke-dasharray="3 4"/>
             <g filter="url(#ink-roughen)">
               <path class="pen paper-fill" d="M75 20q245-3 470 0l-2 90q-225 2-468 0z"/>
@@ -687,7 +687,7 @@
         </header>
         <ol class="inscriptions">
           <li class="inscription">
-            <h3 id="command-title-1">安装 Codex Castor</h3>
+            <h3 id="command-title-1">安装 agy2codex</h3>
             <p>克隆仓库并执行对应系统的安装命令。如需在 Antigravity CLI 内置状态栏下方显示运行中的任务，安装时加 <code>--install-statusline</code>。安装后重新加载 Antigravity。</p>
             <p>macOS 和 Linux</p>
             <div class="command" data-copy-block>
@@ -729,10 +729,10 @@ py -3 scripts/install.py</code></pre>
 
     <footer class="colophon">
       <div>
-        <strong>Codex Castor</strong>
+        <strong>agy2codex</strong>
         <p><a href="https://github.com/JAY201368/codex-castor/blob/main/LICENSE">MIT</a> · <a href="index.html" lang="en" hreflang="en">English</a> · <a href="https://github.com/JAY201368/codex-castor">GitHub ↗</a></p>
       </div>
-      <svg class="wax" viewBox="0 0 120 120" role="img" aria-label="Codex Castor 双脑编排火漆印，2026 年，MIT 许可">
+      <svg class="wax" viewBox="0 0 120 120" role="img" aria-label="agy2codex 双脑编排火漆印，2026 年，MIT 许可">
         <path d="M61 8c8-4 13 4 21 4 11-1 13 10 21 13 8 4 5 11 9 19 6 9 1 16 2 24 2 9-9 13-9 22-3 9-13 9-18 16-6 8-15 3-24 8-7 3-15-3-23-3-10 1-14-9-22-12-8-4-5-12-10-19-5-8 0-16-3-24-3-8 7-13 7-22 1-9 12-12 16-18 7-8 15-4 22-9 4-2 8-1 11 1Z" fill="url(#wax-fill)" stroke="#76271f" stroke-width="2" filter="url(#ink-roughen)"/>
         <circle cx="60" cy="59" r="43" fill="none" stroke="#e37a5b" stroke-opacity=".65" stroke-width="2"/>
         <circle cx="60" cy="59" r="40" fill="none" stroke="#64201b" stroke-opacity=".78" stroke-width="1.2" stroke-dasharray="2 2"/>
@@ -743,7 +743,7 @@ py -3 scripts/install.py</code></pre>
                  M30 24c-3 5-2 13-8 21m16-24c0 6 2 11 7 15m-6-8 7-3m-2.5 4.8h.1
                  M50.3 40.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0Z
                  M47 7.5l1.6 3.9L53 13l-4.4 1.6-1.6 3.9-1.6-3.9L41 13l4.4-1.6ZM56 21h.1"/>
-        <text fill="#ffe0ae" font-family="Georgia, serif" font-size="7.6" letter-spacing=".55"><textPath href="#wax-legend" startOffset="50%" text-anchor="middle">CODEX CASTOR · MMXXVI</textPath></text>
+        <text fill="#ffe0ae" font-family="Georgia, serif" font-size="7.6" letter-spacing=".55"><textPath href="#wax-legend" startOffset="50%" text-anchor="middle">agy2codex · MMXXVI</textPath></text>
         <text x="60" y="88" text-anchor="middle" fill="#ffe0ae" font-family="var(--display)" font-size="9">双脑编排</text>
       </svg>
     </footer>

@@ -475,7 +475,7 @@ def scan_records(state_root: Path, existing=()) -> list:
                 continue
             record = reconstruct_task_record(path.parent, meta)
         except (OSError, ValueError, TypeError, KeyError) as exc:
-            print(f"codex-castor: skipping telemetry for {path.parent.name}: {exc}", file=sys.stderr)
+            print(f"agy2codex: skipping telemetry for {path.parent.name}: {exc}", file=sys.stderr)
             continue
         if prior:
             record["source"] = prior.get("source", "backfill")
@@ -686,7 +686,7 @@ def export_markdown(records, md_path: Path) -> None:
     analytics = compute_analytics(records)
     with atomic_output(md_path) as stream:
         stream.write("\n\n".join((
-            "# Codex Castor Evaluation Report",
+            "# agy2codex Evaluation Report",
             f"Generated {utc_now()}",
             "## Overall KPIs",
             markdown_table(("Metric", "Value"), kpi_rows(analytics["overall"])),
@@ -706,7 +706,7 @@ def _sync_exports(state_root: Path, records) -> None:
         try:
             exporter(records, state_root / name)
         except OSError as exc:
-            print(f"codex-castor: could not write {name}: {exc}", file=sys.stderr)
+            print(f"agy2codex: could not write {name}: {exc}", file=sys.stderr)
 
 
 def sync_exports(state_root: Path, records) -> None:
