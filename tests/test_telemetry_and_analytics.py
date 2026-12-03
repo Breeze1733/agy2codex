@@ -162,6 +162,19 @@ for _ in range(5):
         self.assertEqual(telemetry.extract_prompt_preview("# Objective\nRead the full prompt"), "Read the full prompt")
         self.assertEqual(telemetry.prompt_preview(self.root / "missing"), "")
 
+    def test_reconstruct_discussions_and_count_only_implementation_rework(self):
+        folder, meta = write_history(self.state)
+        (folder / "spec.md").rename(folder / "discuss-r1.md")
+        (folder / "feedback-r2.md").rename(folder / "discuss-r2.md")
+        for number, expected in [(2, 0), (3, 0), (4, 1)]:
+            if number > 2:
+                (folder / f"feedback-r{number}.md").write_text("implement")
+            record = telemetry.reconstruct_task_record(folder, dict(meta, round=number))
+            self.assertEqual(record["task_summary"], "Keep task | history.")
+            self.assertEqual([r["kind"] for r in record["rounds"]], ["discuss"] * 2 + ["resume"] * (number - 2))
+            self.assertEqual(record["rework_count"], expected)
+            self.assertEqual(telemetry.compute_analytics([record])["overall"]["total_reworks"], expected)
+
     def test_reconstruction_uses_event_usage_and_exact_final_duration(self):
         folder, meta = write_history(self.state)
         record = telemetry.reconstruct_task_record(folder, meta)

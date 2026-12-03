@@ -337,6 +337,8 @@ def round_record(number, kind, prompt_file: Path, meta: dict, **overrides) -> di
     return {
         "round": number,
         "kind": kind,
+        "sandbox": meta.get("sandbox"),
+        "request_fingerprint": meta.get("request_fingerprint"),
         "started_at": meta.get("round_started_at") or (meta.get("created_at") if number == 1 else None),
         "finished_at": meta.get("finished_at"),
         "status": meta.get("status"),
@@ -369,14 +371,19 @@ def iso_timestamp(timestamp: float | None) -> str | None:
     return dt.datetime.fromtimestamp(timestamp, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def historical_round(task_dir: Path, meta: dict, number: int, latest: int) -> dict:
-    prompt = task_dir / ("spec.md" if number == 1 else f"feedback-r{number}.md")
-    kind = "dispatch" if number == 1 else "resume"
-    if number == 1 and not prompt.is_file():
-        resume_prompt = task_dir / "feedback-r1.md"
-        if resume_prompt.is_file():
-            prompt, kind = resume_prompt, "resume"
+def round_prompt(task_dir: Path, number: int):
+    discuss = task_dir / f"discuss-r{number}.md"
+    if discuss.is_file():
+        return discuss, "discuss"
+    feedback = task_dir / f"feedback-r{number}.md"
+    spec = task_dir / "spec.md"
+    if number == 1 and (spec.is_file() or not feedback.is_file()):
+        return spec, "dispatch"
+    return feedback, "resume"
 
+
+def historical_round(task_dir: Path, meta: dict, number: int, latest: int) -> dict:
+    prompt, kind = round_prompt(task_dir, number)
     events = task_dir / f"events-r{number}.jsonl"
     usage = None
     event_status = None
@@ -401,7 +408,8 @@ def historical_round(task_dir: Path, meta: dict, number: int, latest: int) -> di
     return round_record(
         number, kind, prompt, meta, started_at=iso_timestamp(started),
         finished_at=iso_timestamp(finished), status=event_status,
-        exit_code=None, duration_seconds=duration, duration_estimated=duration is not None,
+        exit_code=None, sandbox="read-only" if kind == "discuss" else None, request_fingerprint=None,
+        duration_seconds=duration, duration_estimated=duration is not None,
         usage=normalize_usage(usage),
     )
 
@@ -409,12 +417,12 @@ def historical_round(task_dir: Path, meta: dict, number: int, latest: int) -> di
 def update_totals(meta: dict, task_dir: Path) -> None:
     rounds = meta.get("rounds") or []
     durations = [item["duration_seconds"] for item in rounds if item.get("duration_seconds") is not None]
-    summary = meta.get("task_summary") or prompt_summary(task_dir / "spec.md")
+    summary = meta.get("task_summary") or prompt_summary(round_prompt(task_dir, 1)[0])
     if not summary and rounds:
         summary = rounds[0].get("prompt_summary") or ""
     meta.update(
         task_summary=summary,
-        rework_count=max(0, len(rounds) - 1),
+        rework_count=max(0, sum(r.get("kind") != "discuss" for r in rounds) - 1),
         total_duration_seconds=round(float(sum(durations)), 2) if durations else None,
         total_usage=sum_usage(rounds),
     )

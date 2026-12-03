@@ -2,6 +2,7 @@
 """Install, update, or remove the agy2codex Gemini integration."""
 
 import argparse
+import hashlib
 import json
 import os
 import shlex
@@ -26,8 +27,11 @@ LEGACY_REPLY_RULE = (
     "verbatim with `codex_feedback` using the completed `task_id` and `round`. Include any rating, verdict, tags, "
     "or notes the user expresses. Record the reply even when the user asks a follow-up question or starts a new task."
 )
+# Normalized, unmarked config/GEMINI.md shipped with v1.2.0.
+LEGACY_RULES_SHA256 = "bb28b534bb062492c8e1b2ea2f36f7beb44ef7ce169ffe54e48c125261754f55"
 TOOL_BACKGROUNDS = {
     "codex_dispatch": "always",
+    "codex_discuss": "always",
     "codex_resume": "always",
     "codex_feedback": "off",
     "codex_status": "off",
@@ -201,9 +205,8 @@ def rules_update(path, uninstall):
         start, end = span
         return original, original[:start] + block + original[end:]
     source_text = source.replace("\r\n", "\n").strip()
-    if original is None or original.replace("\r\n", "\n").strip() in (
-        source_text, f"{source_text}\n{LEGACY_REPLY_RULE}",
-    ):
+    unmarked = (original or "").replace("\r\n", "\n").strip().removesuffix("\n" + LEGACY_REPLY_RULE)
+    if original is None or unmarked == source_text or hashlib.sha256(unmarked.encode()).hexdigest() == LEGACY_RULES_SHA256:
         return original, block + "\n"
     return original, original + "\n\n" + block + "\n"
 
@@ -324,6 +327,7 @@ def run(args):
             ("scripts/analytics.py", install_dir / "analytics.py", 0o755),
             ("scripts/hook.py", hook_target, 0o755),
             ("mcp/report.schema.json", install_dir / "report.schema.json", 0o644),
+            ("mcp/discuss.schema.json", install_dir / "discuss.schema.json", 0o644),
             ("skills/codex-orchestrator/SKILL.md", skill_dir / "SKILL.md", 0o644),
         ):
             source = REPO_ROOT / name

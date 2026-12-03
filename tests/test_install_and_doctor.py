@@ -70,6 +70,7 @@ class ScriptTests(unittest.TestCase):
             self.install_dir / "analytics.py": ROOT / "scripts" / "analytics.py",
             self.install_dir / "hook.py": ROOT / "scripts" / "hook.py",
             self.install_dir / "report.schema.json": ROOT / "mcp" / "report.schema.json",
+            self.install_dir / "discuss.schema.json": ROOT / "mcp" / "discuss.schema.json",
             self.skill / "SKILL.md": ROOT / "skills" / "codex-orchestrator" / "SKILL.md",
         }
         self.codex = self.version_script(self.root / "bin" / "codex", "codex mock 1.2.3")
@@ -182,7 +183,7 @@ class ScriptTests(unittest.TestCase):
         if not WINDOWS:
             self.assertEqual((self.install_dir / "server.py").stat().st_mode & 0o777, 0o755)
             self.assertEqual((self.install_dir / "telemetry.py").stat().st_mode & 0o777, 0o644)
-            for filename in ("composer_bridge.py", "composer_widget.js"):
+            for filename in ("composer_bridge.py", "composer_widget.js", "discuss.schema.json"):
                 self.assertEqual((self.install_dir / filename).stat().st_mode & 0o777, 0o644)
             self.assertEqual(analytics.stat().st_mode & 0o777, 0o755)
             self.assertEqual((self.install_dir / "hook.py").stat().st_mode & 0o777, 0o755)
@@ -199,8 +200,8 @@ class ScriptTests(unittest.TestCase):
         actual = read_json(self.config)
         self.assertEqual(actual, expected)
         self.assertEqual(self.config.read_text(encoding="utf-8"), json.dumps(actual, ensure_ascii=False, indent=2) + "\n")
-        expected_rules = f"{START}\n{RULES_SOURCE.read_text().rstrip()}\n{END}\n"
-        self.assertEqual(self.rules.read_text(), expected_rules)
+        expected_rules = f"{START}\n{RULES_SOURCE.read_text(encoding='utf-8').rstrip()}\n{END}\n"
+        self.assertEqual(self.rules.read_text(encoding="utf-8"), expected_rules)
         self.assertFalse(self.backup.exists())
         self.assertFalse(self.hooks_backup.exists())
 
@@ -232,8 +233,8 @@ class ScriptTests(unittest.TestCase):
         snapshot = self.snapshot()
         self.run_script(INSTALL)
         self.assertEqual(self.snapshot(), snapshot)
-        self.assertEqual(self.rules.read_text().count(START), 1)
-        self.assertEqual(self.rules.read_text().count(END), 1)
+        self.assertEqual(self.rules.read_text(encoding="utf-8").count(START), 1)
+        self.assertEqual(self.rules.read_text(encoding="utf-8").count(END), 1)
 
     def test_install_migrates_legacy_hook_and_removes_duplicate(self):
         self.seed_user_hooks()
@@ -353,7 +354,7 @@ class ScriptTests(unittest.TestCase):
         self.assertEqual(self.backup.read_bytes(), previous_config)
         self.assertEqual(read_json(self.hooks), OTHER_HOOKS)
         self.assertEqual(self.hooks_backup.read_bytes(), previous_hooks)
-        self.assertEqual(self.rules.read_text(), user_rules)
+        self.assertEqual(self.rules.read_text(encoding="utf-8"), user_rules)
         self.assertTrue((self.state / "tasks" / "task.json").is_file())
 
         preserved = self.snapshot()
@@ -362,7 +363,7 @@ class ScriptTests(unittest.TestCase):
         self.run_script(INSTALL, "--uninstall", "--purge-state")
         self.assertFalse(self.state.exists())
         self.assertEqual(read_json(self.config), OTHER_CONFIG)
-        self.assertEqual(self.rules.read_text(), user_rules)
+        self.assertEqual(self.rules.read_text(encoding="utf-8"), user_rules)
 
     def test_install_monitor_and_optional_statusline_with_fresh_settings(self):
         installer = self.installer_with_ui_assets()
@@ -462,9 +463,9 @@ class ScriptTests(unittest.TestCase):
         original = f"# User\n\n{START}\nold rules\n{END}\n"
         self.rules.write_text(original, encoding="utf-8")
         self.run_script(INSTALL, "--skip-gemini-md")
-        self.assertEqual(self.rules.read_text(), original)
+        self.assertEqual(self.rules.read_text(encoding="utf-8"), original)
         self.run_script(INSTALL, "--uninstall", "--skip-gemini-md")
-        self.assertEqual(self.rules.read_text(), original)
+        self.assertEqual(self.rules.read_text(encoding="utf-8"), original)
 
     def test_purge_state_requires_uninstall(self):
         self.install_state()
@@ -606,6 +607,16 @@ class ScriptTests(unittest.TestCase):
 
     def test_doctor_reports_invalid_schema_and_background_settings(self):
         self.run_script(INSTALL)
+        discuss = self.install_dir / "discuss.schema.json"
+        schema = read_json(discuss)
+        self.assertFalse(schema["additionalProperties"])
+        self.assertEqual(set(schema["properties"]), set(schema["required"]))
+        tools = read_json(self.config)["mcpServers"]["agy2codex"]["tools"]
+        self.assertEqual(len(tools), 8)
+        self.assertEqual(tools["codex_discuss"]["background"], "always")
+        discuss.unlink()
+        self.assertIn("discuss.schema.json", self.doctor(expected=1)["installed_files"]["message"])
+        discuss.write_text(json.dumps(schema))
         (self.install_dir / "report.schema.json").write_text('{"required": ["status"]}', encoding="utf-8")
         config = read_json(self.config)
         config["mcpServers"]["agy2codex"]["tools"]["codex_resume"]["background"] = "off"

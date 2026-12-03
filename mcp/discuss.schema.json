@@ -1,0 +1,35 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "status": {
+      "type": "string",
+      "enum": ["completed", "needs_input", "blocked", "failed"],
+      "description": "Overall status of this read-only discussion turn."
+    },
+    "summary": {
+      "type": "string",
+      "description": "Concise 2-5 sentence executive summary of the conclusion or recommendation."
+    },
+    "analysis": {
+      "type": "string",
+      "description": "Key technical analysis covering feasibility, architecture trade-offs, and relevant codebase findings."
+    },
+    "questions": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Concrete clarifying questions for Gemini or the user before implementation."
+    },
+    "recommendations": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Actionable design revisions, implementation approach suggestions, and verification methods."
+    },
+    "risks": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Edge cases, compatibility caveats, or potential risks to watch out for."
+    }
+  },
+  "required": ["status", "summary", "analysis", "questions", "recommendations", "risks"]
+}

@@ -151,12 +151,12 @@ def command_targets(command, target, *, allow_bare=False):
 
 
 @contextmanager
-def file_lock(path):
+def file_lock(path, *, blocking=True):
     with open(path, "a+b") as stream:
         if not WINDOWS:
             import fcntl
 
-            fcntl.flock(stream, fcntl.LOCK_EX)
+            fcntl.flock(stream, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
             yield
             return
 
@@ -171,6 +171,8 @@ def file_lock(path):
             except OSError as exc:
                 if exc.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
                     raise
+                if not blocking:
+                    raise BlockingIOError("Lock is held") from exc
                 time.sleep(0.05)
         try:
             yield

@@ -11,6 +11,10 @@
       },
       "timeoutSeconds": -1,
       "tools": {
+        "codex_discuss": {
+          "eager": true,
+          "background": "always"
+        },
         "codex_dispatch": {
           "eager": true,
           "background": "always"

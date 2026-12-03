@@ -645,6 +645,52 @@ verifyQuota().catch(error => { process.stderr.write(String(error.stack)); proces
                                 encoding="utf-8", capture_output=True, timeout=5)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    @unittest.skipUnless(shutil.which("node"), "Node.js is required for monitor rendering verification")
+    def test_discussion_cards_configuration_and_report_in_both_languages(self):
+        script, = self.document.scripts
+        code = "\n".join(script[script.index(start):script.index(end)] for start, end in (
+            ("const I18N", "const protocol"), ("const cap =", "function streamBody("),
+            ("function taskCard(", "function groupTitle("), ("function configuration(", "function runtimePanel("),
+            ("function streamRow(", "function rememberOpen("), ("function statusBadge(", "function clockFor("),
+        ))
+        harness = """
+const assert = require("node:assert/strict");
+const window = {location: {search: ""}};
+function node(tag, cls, text) {
+  return {tag, children: text ? [text] : [], dataset: {}, classList: {add() {}},
+    append(...items) { this.children.push(...items); }, prepend(...items) { this.children.unshift(...items); },
+    get childElementCount() { return this.children.length; }, setAttribute() {}, addEventListener() {},
+    querySelector(tag) { return this.children.find(child => child.tag === tag); }, applyCopy() {}};
+}
+const contents = el => typeof el === "string" ? el : el.children.map(contents).join("|");
+const feedbackForm = () => node("form"), icon = () => node("i"), live = () => false;
+const panel = node, cardMetadata = () => node("div"), cardModel = () => node("div"), activityIcons = {};
+const markdown = text => node("p", "", text), inline = (el, text) => el.append(text);
+"""
+        assertions = """
+for (const [lang, read, sandbox, labels] of [
+  ["zh", "只读", "沙箱模式", ["核心分析", "待确认问题", "建议修订", "风险与边界"]],
+  ["en", "Read-only", "Sandbox", ["Analysis", "Questions", "Recommendations", "Risks"]]
+]) {
+  locale = lang;
+  for (const fields of [{mode: "discuss"}, {sandbox: "read-only"}]) {
+    assert.ok(contents(taskCard({task_id: "design", status: "completed", ...fields})).includes(read));
+  }
+  assert.ok(!contents(taskCard({task_id: "old", status: "completed"})).includes(read));
+  const config = contents(configuration({round_count: 2, rework_count: 0, sandbox: "read-only"}));
+  for (const label of [sandbox, read, t("roundCount", {n: 2, r: 0})]) assert.ok(config.includes(label));
+  const report = contents(streamRow({kind: "report", title: "Final report", meta: {
+    status: "needs_input", summary: "Summary", analysis: "Trade-offs", questions: ["When?"],
+    recommendations: ["Benchmark"], risks: ["Latency"]
+  }}, "turn"));
+  for (const label of [...labels, "Trade-offs", "When?", "Benchmark", "Latency", t("needs_input")])
+    assert.ok(report.includes(label), label);
+}
+"""
+        result = subprocess.run(["node", "-"], input=harness + code + assertions,
+                                encoding="utf-8", capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_monitor_project_groups_sheets_and_polling(self):
         elements = {attrs["id"]: (tag, attrs) for tag, attrs in self.document.tags if "id" in attrs}
         self.assertEqual(elements["home-layer"][0], "main")

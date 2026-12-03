@@ -336,7 +336,10 @@ const I18N = {
     running: "运行中", starting: "启动中", completed: "已完成", failed: "失败",
     cancelled: "已取消", interrupted: "已中断", unknown: "未知", info: "信息", idle: "空闲", launching: "正在启动",
     accepted: "已采纳", partial: "部分采纳", rework: "需返工", rejected: "已拒绝", abandoned: "已放弃",
-    dispatch: "派发", resume: "返工",
+    dispatch: "派发", resume: "续接", discuss: "讨论", sandbox: "沙箱模式",
+    "read-only": "只读", "workspace-write": "工作区写入", "danger-full-access": "全权限",
+    analysis: "核心分析", questions: "待确认问题", recommendations: "建议修订", risks: "风险与边界",
+    needs_input: "待确认", blocked: "受阻",
     runtimeSource: "运行时", configSource: "配置", overrideSource: "指定覆盖",
     previousRoundSource: "上一轮", settingsSource: "agy2codex 设置",
     live: "实时", cancel: "取消", cancelTask: "取消任务", confirmCancel: "确认取消", confirmCancelAria: "确认取消",
@@ -401,7 +404,10 @@ const I18N = {
     running: "Running", starting: "Starting", completed: "Completed", failed: "Failed",
     cancelled: "Cancelled", interrupted: "Interrupted", unknown: "Unknown", info: "Info", idle: "Idle", launching: "launching",
     accepted: "Accepted", partial: "Partial", rework: "Rework", rejected: "Rejected", abandoned: "Abandoned",
-    dispatch: "Dispatch", resume: "Resume",
+    dispatch: "Dispatch", resume: "Resume", discuss: "Discuss", sandbox: "Sandbox",
+    "read-only": "Read-only", "workspace-write": "Workspace write", "danger-full-access": "Full access",
+    analysis: "Analysis", questions: "Questions", recommendations: "Recommendations", risks: "Risks",
+    needs_input: "Needs input", blocked: "Blocked",
     runtimeSource: "runtime", configSource: "config", overrideSource: "override",
     previousRoundSource: "previous round", settingsSource: "agy2codex settings",
     live: "Live", cancel: "Cancel", cancelTask: "Cancel task", confirmCancel: "Confirm", confirmCancelAria: "Confirm cancel",
@@ -810,14 +816,14 @@ function totalTokens(usage) {
 
 const cap = value => String(value || "unknown").replace(/^./, c => c.toUpperCase());
 function statusText(status) {
-  const known = ["running", "starting", "completed", "failed", "cancelled", "interrupted", "unknown", "info", "idle"];
+  const known = ["running", "starting", "completed", "failed", "cancelled", "interrupted", "unknown", "info", "idle", "needs_input", "blocked"];
   return known.includes(status) ? t(status) : locale === "zh" ? t("unknown") : cap(status);
 }
 function verdictText(verdict) {
   return feedbackVerdicts.includes(verdict) ? t(verdict) : t("undecided");
 }
 function kindText(kind) {
-  return ["dispatch", "resume"].includes(kind) ? t(kind) : locale === "zh" ? t("unknown") : cap(kind);
+  return ["dispatch", "resume", "discuss"].includes(kind) ? t(kind) : locale === "zh" ? t("unknown") : cap(kind);
 }
 function activityText(activity, status) {
   const {kind, text = ""} = activity;
@@ -1206,6 +1212,7 @@ function taskCard(task, card) {
   const name = node("h3", "", task.task_title || id);
   header.title = (task.task_title || id) + " · " + id;
   header.append(node("i", "dot " + task.status), name);
+  if (task.mode === "discuss" || task.sandbox === "read-only") header.append(node("span", "pill", t("read-only")));
   if (task.round > 1) header.append(node("span", "pill", "r" + task.round));
   const arrow = icon("chevron-right", 15);
   arrow.classList.add("chevron");
@@ -1242,7 +1249,7 @@ function renderCards(grid, members) {
     let card = cards.get(task.task_id);
     cards.delete(task.task_id);
     const key = JSON.stringify([task.task_title, task.prompt_preview, task.task_summary, task.status,
-      task.round, task.latest_activity, projectName(task), task.effective_model || task.model,
+      task.round, task.mode, task.sandbox, task.latest_activity, projectName(task), task.effective_model || task.model,
       task.effective_reasoning_effort || task.reasoning_effort, fastMode(task),
       taskTokens(task), !live(task) && cardSeconds(task)]);
     if (!card || card.renderKey !== key) {
@@ -1461,6 +1468,7 @@ function configuration(c) {
   }
   pair(t("taskId"), c.task_id, "mono"); pair(t("sessionId"), c.session_id, "mono");
   pair(t("model"), sourced("model")); pair(t("reasoningEffort"), sourced("reasoning_effort"));
+  pair(t("sandbox"), c.sandbox && t(c.sandbox));
   if (c.effective_service_tier || c.fast_mode != null) {
     const effective = String(c.effective_service_tier || "default");
     const tier = fastMode(c) ? t("fast") : effective.toLowerCase() === "default" ? t("defaultTier") : cap(effective);
@@ -1479,7 +1487,8 @@ function configuration(c) {
   } else branch.append(t("directWorkspace"));
   pair(t("worktree"), branch);
   const n = c.round_count || c.round || 1;
-  pair(t("rounds"), n === 1 ? t("singleRound") : t(n === 2 ? "roundCountSingleRework" : "roundCount", {n, r: n - 1}));
+  const r = c.rework_count ?? n - 1;
+  pair(t("rounds"), n === 1 ? t("singleRound") : t(r === 1 ? "roundCountSingleRework" : "roundCount", {n, r}));
   const times = node("div", "muted");
   for (const [label, key] of [["created", "created_at"], ["started", "round_started_at"], ["updated", "updated_at"], ["finished", "finished_at"]]) {
     if (c[key]) { const row = node("div", "", t(label) + " "); row.append(node("time", "", localTime(c[key]))); times.append(row); }
@@ -1659,10 +1668,14 @@ function streamRow(item, key) {
       for (const cmd of meta.commands_run) commands.append(node("pre", "output", cmd));
       rememberOpen(commands, key + "-report"); row.append(commands);
     }
-    if (meta.open_issues?.length) {
-      row.append(node("strong", "", t("openIssues")));
+    if (meta.analysis) {
+      row.append(node("h3", "", t("analysis")), markdown(meta.analysis));
+    }
+    for (const field of ["questions", "recommendations", "risks", "open_issues"]) {
+      if (!Array.isArray(meta[field]) || !meta[field].length) continue;
+      row.append(node("strong", "", t(field === "open_issues" ? "openIssues" : field)));
       const list = node("ul");
-      for (const issue of meta.open_issues) {
+      for (const issue of meta[field]) {
         const entry = node("li");
         inline(entry, issue);
         list.append(entry);

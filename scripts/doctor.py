@@ -23,6 +23,7 @@ MONITOR_URI = "ui://codex-castor/monitor.html"
 MONITOR_MIME = "text/html;profile=mcp-app"
 TOOL_BACKGROUNDS = {
     "codex_dispatch": "always",
+    "codex_discuss": "always",
     "codex_resume": "always",
     "codex_feedback": "off",
     "codex_status": "off",
@@ -31,6 +32,7 @@ TOOL_BACKGROUNDS = {
     "codex_monitor": "off",
 }
 REPORT_FIELDS = {"status", "summary", "files_changed", "commands_run", "tests_summary", "open_issues"}
+DISCUSS_FIELDS = {"status", "summary", "analysis", "questions", "recommendations", "risks"}
 
 
 def check(name, status, message):
@@ -99,24 +101,22 @@ def check_codex(args, entry):
 
 
 def check_files(name, server, skill, analytics, hook_script):
-    schema = server.with_name("report.schema.json")
     try:
-        for path in (server, schema, server.with_name("telemetry.py"), server.with_name("castor_platform.py"),
+        for path in (server, server.with_name("telemetry.py"), server.with_name("castor_platform.py"),
                      server.with_name("windows_process.py"), server.with_name("composer_bridge.py"),
                      server.with_name("composer_widget.js"), analytics, hook_script, skill):
             if not path.is_file():
                 raise ValueError(f"Missing file: {path}")
-        data = json.loads(schema.read_text(encoding="utf-8"), parse_constant=reject_json_constant)
-        required = data.get("required") if isinstance(data, dict) else None
-        if (
-            not isinstance(required, list)
-            or not all(isinstance(field, str) for field in required)
-            or not REPORT_FIELDS.issubset(required)
-        ):
-            raise ValueError(f"{schema} must be a JSON object listing the required report fields")
+        for filename, fields in (("report.schema.json", REPORT_FIELDS), ("discuss.schema.json", DISCUSS_FIELDS)):
+            schema = server.with_name(filename)
+            data = json.loads(schema.read_text(encoding="utf-8"), parse_constant=reject_json_constant)
+            required = data.get("required") if isinstance(data, dict) else None
+            if (not isinstance(required, list) or not all(isinstance(field, str) for field in required)
+                    or not fields.issubset(required)):
+                raise ValueError(f"{schema} must be a JSON object listing the required report fields")
     except (OSError, ValueError) as exc:
         return check(name, "FAIL", str(exc))
-    return check(name, "PASS", f"Server, composer widget, report schema, telemetry, analytics, hook, and skill found ({server.parent})")
+    return check(name, "PASS", f"Server, composer widget, report and discussion schemas, telemetry, analytics, hook, and skill found ({server.parent})")
 
 
 def check_hooks(hooks_path, hook_script):

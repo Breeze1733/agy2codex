@@ -23,7 +23,7 @@ sys.path.insert(0, str(SERVER.parent))
 from castor_platform import read_json_file
 
 TOOL_NAMES = {
-    "codex_dispatch", "codex_resume", "codex_status", "codex_cancel", "codex_cleanup_worktree",
+    "codex_dispatch", "codex_discuss", "codex_resume", "codex_status", "codex_cancel", "codex_cleanup_worktree",
     "codex_monitor", "codex_feedback",
 }
 MONITOR_URI = "ui://codex-castor/monitor.html"
@@ -149,6 +149,9 @@ report = {
     "tests_summary": "mock",
     "open_issues": [],
 }
+if Path(args[args.index("--output-schema") + 1]).name == "discuss.schema.json":
+    report = dict(status="needs_input", summary="Discuss " + prompt, analysis="Feasibility",
+                  questions=["Choose a scope?"], recommendations=["Verify rollback"], risks=["Compatibility"])
 report_path.write_text(json.dumps(report), encoding="utf-8")
 event("item.completed", item={"type": "agent_message", "text": json.dumps(report)})
 if prompt == "observe-rollout-only":
@@ -475,6 +478,13 @@ class ServerTests(ServerHarness):
         self.assertEqual({tool["name"] for tool in tools}, TOOL_NAMES)
         for tool in tools:
             self.assertEqual(tool["inputSchema"]["type"], "object")
+            if tool["name"] in ("codex_discuss", "codex_dispatch", "codex_resume"):
+                properties = tool["inputSchema"]["properties"]
+                self.assertIn("request_key", properties)
+                if tool["name"] == "codex_discuss":
+                    self.assertNotIn("sandbox", properties)
+                else:
+                    self.assertEqual(properties["sandbox"]["enum"], ["danger-full-access", "workspace-write", "read-only"])
         self.assertEqual(self.receive(self.send("no/such/method"))["error"]["code"], -32601)
         self.process.stdin.write(b"{bad json\n")
         self.process.stdin.flush()
@@ -812,6 +822,143 @@ class ServerTests(ServerHarness):
         self.assertEqual(listed["total"], 1)
         self.assertEqual(listed["tasks"][0]["task_id"], "direct")
         self.assertEqual(listed["tasks"][0]["status"], "completed")
+
+    def test_discussion_followup_and_approved_same_session_handoff(self):
+        task = self.state / "tasks" / "design"
+        message = self.root / "proposal.md"
+        message.write_text("review the plan", encoding="utf-8")
+        first_args = dict(task_id="design", workdir=str(self.root), message_file=str(message), request_key="review")
+        first = self.call("codex_discuss", **first_args)
+        self.assertEqual((first["mode"], first["sandbox"], first["round_kind"]), ("discuss", "read-only", "discuss"))
+        self.assertEqual(first["session_id"], SESSION)
+        self.assertEqual((task / "discuss-r1.md").read_text(), "review the plan")
+        args = read_json(task / "mock-report-r1.json")["args"]
+        self.assertEqual(args[:6], ["exec", "-s", "read-only", "-c", 'approval_policy="never"',
+                                    "--dangerously-bypass-hook-trust"])
+        self.assertEqual(args[args.index("--output-schema") + 1], str(SERVER.with_name("discuss.schema.json")))
+        self.assertNotIn("--dangerously-bypass-approvals-and-sandbox", args)
+        follow = self.call("codex_discuss", task_id="design", message="edge cases?", model="fixture", fast_mode=True)
+        self.assertEqual((follow["round"], follow["session_id"], follow["rework_count"]), (2, SESSION, 0))
+        args = read_json(task / "mock-report-r2.json")["args"]
+        self.assertEqual(args[:8], ["exec", "resume", "-c", 'sandbox_mode="read-only"', "-c",
+                                    'approval_policy="never"', "--dangerously-bypass-hook-trust", "--all"])
+        self.assertEqual(args[-2:], [SESSION, "-"])
+        self.assertNotIn("-s", args)
+        self.assertEqual(args[args.index("--output-schema") + 1], str(SERVER.with_name("discuss.schema.json")))
+        snapshot, _ = self.monitor(task_id="design", include_detail=True)
+        detail = snapshot["task_detail"]
+        self.assertEqual(snapshot["selected_task"]["mode"], "discuss")
+        self.assertEqual(detail["config"]["sandbox"], "read-only")
+        self.assertEqual(detail["config"]["rework_count"], 0)
+        self.assertEqual([p["filename"] for p in detail["prompts"]], ["discuss-r1.md", "discuss-r2.md"])
+        self.assertEqual([m["meta"] for m in detail["messages"] if m["kind"] == "report"][-1], follow["report"])
+
+        approved = dict(task_id="design", feedback="implement approved plan", request_key="approval")
+        impl = self.call("codex_resume", **approved)
+        self.assertEqual((impl["round"], impl["mode"], impl["round_kind"], impl["sandbox"], impl["rework_count"]),
+                         (3, "implement", "resume", "danger-full-access", 0))
+        args = read_json(task / "mock-report-r3.json")["args"]
+        self.assertIn("--dangerously-bypass-approvals-and-sandbox", args)
+        self.assertEqual(args[-2:], [SESSION, "-"])
+        self.assertEqual(args[args.index("--output-schema") + 1], str(SERVER.with_name("report.schema.json")))
+        self.assertTrue((task / "feedback-r3.md").is_file())
+        rework = self.call("codex_resume", task_id="design", feedback="fix tests", sandbox="workspace-write")
+        self.assertEqual(rework["rework_count"], 1)
+        for name, kwargs, original in [("codex_discuss", first_args, first), ("codex_resume", approved, impl)]:
+            self.assertEqual(self.call(name, **kwargs), dict(original, idempotent_replay=True))
+        self.assertEqual(read_json(task / "meta.json")["round"], 4)
+
+    def test_explicit_session_discussion_and_restricted_implementation(self):
+        first = self.call("codex_discuss", session_id=SESSION, message="review", workdir=str(self.root))
+        task = self.state / "tasks" / first["task_id"]
+        args = read_json(task / "mock-report-r1.json")["args"]
+        self.assertEqual(args[:2], ["exec", "resume"])
+        self.assertIn('sandbox_mode="read-only"', args)
+        self.assertEqual(args[-2:], [SESSION, "-"])
+        for sandbox in ("workspace-write", "read-only"):
+            with self.subTest(sandbox=sandbox):
+                first = self.call("codex_dispatch", workdir=str(self.root), spec="implement", sandbox=sandbox)
+                task = self.state / "tasks" / first["task_id"]
+                args = read_json(task / "mock-report-r1.json")["args"]
+                self.assertEqual(args[1:5], ["-s", sandbox, "-c", 'approval_policy="never"'])
+                second = self.call("codex_resume", task_id=first["task_id"], feedback="continue")
+                self.assertEqual(second["sandbox"], sandbox)
+                args = read_json(task / "mock-report-r2.json")["args"]
+                self.assertEqual(args[2:6], ["-c", f'sandbox_mode="{sandbox}"', "-c", 'approval_policy="never"'])
+                self.assertNotIn("--dangerously-bypass-approvals-and-sandbox", args)
+                self.assertEqual([r["sandbox"] for r in read_json(task / "meta.json")["rounds"]], [sandbox] * 2)
+        base = dict(workdir=str(self.root), spec="review")
+        for override in (dict(sandbox="invalid"), dict(sandbox=False), dict(sandbox=None),
+                         dict(sandbox="read-only", extra_writable_dirs=[str(self.root)])):
+            self.assertIn("sandbox", self.call("codex_dispatch", **base, **override, error=True)["error"])
+        self.assertIn("read-only", self.call("codex_discuss", workdir=str(self.root), message="review",
+                                             sandbox="workspace-write", error=True)["error"])
+
+    def test_request_key_reserves_before_launch_across_servers(self):
+        with mock.patch.dict(os.environ, self.env):
+            server = load_server()
+        arguments = dict(workdir=str(self.root), message="proposal", request_key="discussion")
+        # The subprocess receives the duplicate before the first worker has a task directory or PID.
+        launch = server.launch_round
+        def check_reservation(*args):
+            entry = read_json(self.state / "request_keys.json")["discussion"]
+            self.assertIsNone(entry["payload"])
+            self.assertEqual(entry["status"], "running")
+            self.assertFalse((self.state / "tasks" / entry["task_id"]).exists())
+            self.assertIn("already running", self.call("codex_discuss", error=True, **arguments)["error"])
+            return launch(*args)
+        with mock.patch.dict(os.environ, self.env), mock.patch.object(server, "launch_round", check_reservation), \
+                mock.patch.object(server, "refresh_codex_quota"):
+            original, _ = server.handle_codex_discuss(1, arguments)
+        self.assertEqual(self.call("codex_discuss", **arguments), dict(original, idempotent_replay=True))
+        entry = read_json(self.state / "request_keys.json")["discussion"]
+        self.assertRegex(entry["fingerprint"], r"^[a-f0-9]{64}$")
+        self.assertEqual(entry["task_id"], original["task_id"])
+
+    def test_request_key_validation_conflicts_and_worktree_preflight(self):
+        base = dict(workdir=str(self.root), spec="implement")
+        for key in (None, 12, "", "   ", "k" * 129):
+            self.assertIn("request_key", self.call("codex_dispatch", error=True, request_key=key, **base)["error"])
+        args = dict(base, request_key=" key ", task_id="work", use_worktree=True)
+        self.assertIn("Git repository", self.call("codex_dispatch", error=True, **args)["error"])
+        registry = self.state / "request_keys.json"
+        self.assertEqual(read_json(registry), {})
+        args["use_worktree"] = False
+        first = self.call("codex_dispatch", **args)
+        args["request_key"] = "key"
+        self.assertEqual(self.call("codex_dispatch", **args), dict(first, idempotent_replay=True))
+        for changed in (dict(model="another"), dict(sandbox="workspace-write"), dict(spec="new spec"),
+                        dict(task_id="new"), dict(extra_writable_dirs=[str(self.root)])):
+            self.assertIn("different request", self.call("codex_dispatch", error=True, **{**args, **changed})["error"])
+
+        # Simulate a crash after saving finished task metadata but before updating the registry.
+        entries = read_json(registry)
+        entries["key"].update(status="running", payload=None)
+        registry.write_text(json.dumps(entries))
+        recovered = self.call("codex_dispatch", **args)
+        self.assertTrue(recovered["idempotent_replay"])
+        self.assertEqual((recovered["report"], recovered["round"]), (first["report"], 1))
+        failed_args = dict(base, spec="fail-turn", request_key="failure")
+        failure = self.call("codex_dispatch", **failed_args, error=True)
+        self.assertEqual(self.call("codex_dispatch", **failed_args, error=True), dict(failure, idempotent_replay=True))
+
+    def test_running_discussion_rejects_new_round_and_replays_cancellation(self):
+        args = dict(workdir=str(self.root), message="slow", task_id="busy", request_key="hold")
+        pending = self.send_tool("codex_discuss", **args)
+        self.await_meta("busy", lambda meta: meta.get("session_id") and meta.get("pid"))
+        try:
+            for name, arguments, expected in [
+                ("codex_discuss", args, "Request 'hold' is already running as task 'busy' (round 1)"),
+                ("codex_discuss", dict(args, message="different"), "different request"),
+                ("codex_discuss", dict(task_id="busy", message="followup"), "currently running"),
+                ("codex_resume", dict(task_id="busy", feedback="go"), "currently running"),
+            ]:
+                self.assertIn(expected, self.call(name, error=True, **arguments)["error"])
+        finally:
+            self.call("codex_cancel", task_id="busy")
+            cancelled = self.tool_result(pending)
+        self.assertEqual(cancelled["status"], "cancelled")
+        self.assertEqual(self.call("codex_discuss", **args), dict(cancelled, idempotent_replay=True))
 
     def test_fast_mode_setting_and_overrides_take_effect_each_round(self):
         user = self.codex_home / "config.toml"

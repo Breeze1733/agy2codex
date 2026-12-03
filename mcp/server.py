@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Lightweight, zero-dependency MCP stdio server bridging Antigravity (Gemini)
-to local Codex CLI with full permissions and concurrent background task support.
+to local Codex CLI for asynchronous discussion and implementation.
 
 Transport: MCP stdio (newline-delimited JSON-RPC 2.0 on stdin/stdout; logs on stderr).
 """
@@ -8,6 +8,7 @@ Transport: MCP stdio (newline-delimited JSON-RPC 2.0 on stdin/stdout; logs on st
 from __future__ import annotations
 
 import datetime
+import hashlib
 import json
 import math
 import os
@@ -22,7 +23,7 @@ import time
 import uuid
 from collections import OrderedDict
 from concurrent.futures import Future, TimeoutError as FutureTimeoutError
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Any, BinaryIO, Dict, Iterator, List, Optional, Tuple
 
@@ -36,7 +37,7 @@ if str(BASE_DIR) not in sys.path:
 
 import telemetry
 from castor_platform import (
-    SERVER_NAME, WINDOWS, build_env, configure_stdio, executable_path, find_codex, pid_alive, read_json_file,
+    SERVER_NAME, WINDOWS, build_env, configure_stdio, executable_path, file_lock, find_codex, pid_alive, read_json_file,
 )
 from composer_bridge import ComposerBridge
 
@@ -46,6 +47,9 @@ else:
     CANCEL_EXIT_CODE = None
 
 SCHEMA_PATH = BASE_DIR / "report.schema.json"
+DISCUSS_SCHEMA_PATH = BASE_DIR / "discuss.schema.json"
+SANDBOX_MODES = ("danger-full-access", "workspace-write", "read-only")
+DEFAULT_DISPATCH_SANDBOX = "danger-full-access"
 MONITOR_URI = "ui://codex-castor/monitor.html"
 MONITOR_MIME = "text/html;profile=mcp-app"
 MONITOR_HTML_PATH = Path(os.environ.get("CODEX_CASTOR_MONITOR_HTML", str(BASE_DIR / "monitor.html")))
@@ -943,14 +947,22 @@ def notify_activity(meta: Dict[str, Any], progress_token: Any, progress: int) ->
 
 
 @contextmanager
-def claim_task(task_id: str) -> Iterator[None]:
+def claim_task(task_id: str, busy_message: Optional[str] = None) -> Iterator[None]:
+    busy_message = busy_message or f"Task '{task_id}' is currently running. Wait for it or cancel it first."
     key = os.path.normcase(task_id)
     with ACTIVE_LOCK:
         if key in CLAIMED_TASKS:
-            raise ValueError(f"Task '{task_id}' is currently running. Wait for it or cancel it first.")
+            raise ValueError(busy_message)
         CLAIMED_TASKS.add(key)
     try:
-        yield
+        locks = STATE_ROOT / ".task-locks"
+        locks.mkdir(parents=True, exist_ok=True)
+        with ExitStack() as lock:
+            try:
+                lock.enter_context(file_lock(locks / (key + ".lock"), blocking=False))
+            except BlockingIOError:
+                raise ValueError(busy_message) from None
+            yield
     finally:
         with ACTIVE_LOCK:
             CLAIMED_TASKS.remove(key)
@@ -1163,8 +1175,7 @@ def execute_codex_round(
     )
     meta.pop("_rollout_round_start", None)
     meta.pop("windows_job", None)
-    kind = "dispatch" if prompt_file.name == "spec.md" else "resume"
-    round_entry = telemetry.round_record(round_num, kind, prompt_file, meta)
+    round_entry = telemetry.round_record(round_num, meta["round_kind"], prompt_file, meta)
     meta.pop("_rollout_usage_baseline", None)
     meta.pop("_turn_usage_reported", None)
     history = {item["round"]: item for item in meta["rounds"]}
@@ -1195,6 +1206,7 @@ def execute_codex_round(
         "task_id": task_id,
         "round": round_num,
         "status": final_status,
+        **{key: meta[key] for key in ("mode", "sandbox", "round_kind")},
         "exit_code": exit_code,
         "session_id": meta.get("session_id"),
         "workdir": str(effective_workdir),
@@ -1221,46 +1233,112 @@ def execute_codex_round(
     return result_payload
 
 
-def handle_codex_dispatch(
-    req_id: Any, args: Dict[str, Any], progress_token: Any = None,
-) -> Tuple[Dict[str, Any], bool]:
-    fast_mode_override(args)
-    workdir_raw = args.get("workdir")
-    if not workdir_raw or not isinstance(workdir_raw, str):
-        raise ValueError("workdir (absolute path) is required")
-    workdir = Path(workdir_raw).expanduser().resolve()
-    if not workdir.is_dir():
-        raise ValueError(f"workdir does not exist or is not a directory: {workdir}")
+def normalize_sandbox(value, default=DEFAULT_DISPATCH_SANDBOX):
+    sandbox = default if value is None else value
+    if not isinstance(sandbox, str) or sandbox not in SANDBOX_MODES:
+        raise ValueError(f"sandbox must be one of {', '.join(SANDBOX_MODES)}")
+    return sandbox
 
-    spec_text = args.get("spec")
-    spec_file_raw = args.get("spec_file")
-    if spec_file_raw:
-        src = Path(spec_file_raw).expanduser().resolve()
-        if not src.is_file():
-            raise ValueError(f"spec_file does not exist: {src}")
-        spec_content = src.read_text(encoding="utf-8")
-    elif isinstance(spec_text, str) and spec_text.strip():
-        spec_content = spec_text
-    else:
-        raise ValueError("Either 'spec' (non-empty string) or 'spec_file' is required")
 
-    custom_id = args.get("task_id")
-    task_id = sanitize_task_id(custom_id)
-    task_dir = TASKS_ROOT / task_id
-    if task_dir.exists():
-        if custom_id:
-            raise ValueError(
-                f"task_id '{task_id}' already exists. Choose a new task_id or use codex_resume."
-            )
-        task_id = f"{task_id}-{uuid.uuid4().hex[:4]}"
-        task_dir = TASKS_ROOT / task_id
+def sandbox_cli_flags(sandbox: str, *, is_resume: bool) -> List[str]:
+    if normalize_sandbox(sandbox) == "danger-full-access":
+        return ["--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust"]
+    flags = ["-c", f'sandbox_mode="{sandbox}"'] if is_resume else ["-s", sandbox]
+    return [*flags, "-c", 'approval_policy="never"', "--dangerously-bypass-hook-trust"]
 
-    task_dir.mkdir(parents=True, exist_ok=False)
-    spec_path = task_dir / "spec.md"
-    spec_path.write_text(spec_content, encoding="utf-8")
 
-    use_worktree = bool(args.get("use_worktree", False))
-    base_ref = str(args.get("base_ref") or "HEAD")
+def read_prompt(args, field):
+    filename = args.get(f"{field}_file")
+    if filename:
+        path = Path(filename).expanduser().resolve()
+        if not path.is_file():
+            raise ValueError(f"{field}_file does not exist: {path}")
+        return path.read_text(encoding="utf-8")
+    if isinstance(args.get(field), str) and args[field].strip():
+        return args[field]
+    raise ValueError(f"Either '{field}' (non-empty string) or '{field}_file' is required")
+
+
+def request_key_arg(args):
+    if "request_key" not in args:
+        return None
+    key = args["request_key"]
+    if not isinstance(key, str) or not 1 <= len(key.strip()) <= 128:
+        raise ValueError("request_key must be a non-empty string of at most 128 characters")
+    return key.strip()
+
+
+def request_registry():
+    try:
+        registry = read_json_file(STATE_ROOT / "request_keys.json")
+    except FileNotFoundError:
+        return {}
+    if not isinstance(registry, dict):
+        raise ValueError("Invalid request_keys.json registry")
+    return registry
+
+
+def save_registry(registry):
+    with telemetry.atomic_output(STATE_ROOT / "request_keys.json") as stream:
+        json.dump(registry, stream, ensure_ascii=False, separators=(",", ":"))
+
+
+def compact_request_result(payload):
+    # Reports and command output can be arbitrarily large. Keep the original artifacts on disk.
+    if wire_size(payload) <= 65536:
+        return payload
+    compact = {k: v for k, v in payload.items() if k not in ("report", "git", "stderr_tail", "errors")}
+    report = payload.get("report")
+    if isinstance(report, dict):
+        compact["report"] = {k: report[k] for k in ("status", "summary") if k in report}
+    compact["result_truncated"] = True
+    compact = _excerpt(compact, 1024)
+    if wire_size(compact) > 65536:
+        return {key: compact[key] for key in ("task_id", "round", "mode", "round_kind", "sandbox",
+                                               "status", "session_id", "artifacts", "result_truncated")}
+    return compact
+
+
+def recovered_result(entry, meta, task_dir):
+    """Recover only the reserved round, even if a later round has already finished."""
+    number = entry["round"]
+    if int(meta.get("round", 0)) < number and (meta or not task_dir.exists()):
+        return None
+    record = next((r for r in meta.get("rounds", []) if r["round"] == number), {})
+    status = record.get("status") or (meta.get("status") if meta.get("round") == number else None)
+    kind = entry["tool"].removeprefix("codex_")
+    payload = dict(task_id=entry["task_id"], round=number, session_id=meta.get("session_id"),
+                   mode="discuss" if kind == "discuss" else "implement", round_kind=kind,
+                   sandbox=entry.get("sandbox") or record.get("sandbox") or meta.get("sandbox"),
+                   workdir=meta.get("effective_workdir"),
+                   artifacts={"task_dir": str(task_dir), "report_file": str(task_dir / f"report-r{number}.json")})
+    source = record or meta
+    if "request_fingerprint" in source and source["request_fingerprint"] != entry["fingerprint"]:
+        return dict(payload, status="failed", error="The reserved round was interrupted before launch.")
+    if status in ("completed", "failed", "cancelled"):
+        report = read_json_safe(task_dir / f"report-r{number}.json")
+        return compact_request_result(dict(payload, status=status, report=report))
+    return dict(payload, status="failed", error="The server stopped before the round finished.")
+
+
+def inherited_sandbox(meta):
+    last = (meta.get("rounds") or [{}])[-1]
+    if (meta.get("mode") or meta.get("round_kind") or last.get("kind")) == "discuss":
+        return DEFAULT_DISPATCH_SANDBOX
+    return meta.get("sandbox") or last.get("sandbox") or DEFAULT_DISPATCH_SANDBOX
+
+
+def round_sandbox(kind, args, default):
+    if kind == "discuss":
+        if "sandbox" in args or args.get("extra_writable_dirs"):
+            raise ValueError("codex_discuss always runs in the read-only sandbox")
+        return "read-only"
+    if "sandbox" in args and args["sandbox"] is None:
+        raise ValueError("sandbox must be a string")
+    return normalize_sandbox(args.get("sandbox"), default)
+
+
+def prepare_workspace(workdir, task_id, use_worktree, base_ref):
     worktree_info: Dict[str, Any] = {
         "enabled": False,
         "repo_root": None,
@@ -1299,174 +1377,198 @@ def handle_codex_dispatch(
             "base_commit": base_commit,
         }
 
-    report_path = task_dir / "report-r1.json"
-
-    cmd: List[str] = [
-        "exec",
-        "--dangerously-bypass-approvals-and-sandbox",
-        "--dangerously-bypass-hook-trust",
-        "--skip-git-repo-check",
-        "-C",
-        str(effective_workdir),
-        "--output-schema",
-        str(SCHEMA_PATH),
-        "-o",
-        str(report_path),
-        "--json",
-    ]
-
-    meta: Dict[str, Any] = {
-        "task_id": task_id,
-        "created_at": utc_now_iso(),
-        "updated_at": utc_now_iso(),
-        "finished_at": None,
-        "status": "starting",
-        "round": 1,
-        "session_id": None,
-        "requested_workdir": str(workdir),
-        "effective_workdir": str(effective_workdir),
-        "worktree": worktree_info,
-        "pid": None,
-    }
-    if title := nonempty_string(args.get("title")):
-        meta["title"] = title
-    set_round_model(meta, args, effective_workdir, cmd)
-    set_round_service_tier(meta, args, effective_workdir, cmd)
-
-    extra_dirs = args.get("extra_writable_dirs")
-    if isinstance(extra_dirs, list):
-        for d in extra_dirs:
-            if isinstance(d, str) and d.strip():
-                cmd.extend(["--add-dir", str(Path(d).expanduser().resolve())])
-    cmd.append("-")
-
-    with claim_task(task_id):
-        payload = execute_codex_round(
-            req_id=req_id,
-            task_id=task_id,
-            round_num=1,
-            cmd=cmd,
-            prompt_file=spec_path,
-            effective_workdir=effective_workdir,
-            task_dir=task_dir,
-            meta=meta,
-            progress_token=progress_token,
-        )
-    return payload, payload["status"] == "failed"
+    return effective_workdir, worktree_info
 
 
-def handle_codex_resume(
-    req_id: Any, args: Dict[str, Any], progress_token: Any = None,
-) -> Tuple[Dict[str, Any], bool]:
-    task_id_raw = args.get("task_id")
-    session_id = args.get("session_id")
-    workdir_raw = args.get("workdir")
-    if not task_id_raw and (not session_id or not workdir_raw):
-        raise ValueError("Provide either 'task_id', or both 'session_id' and 'workdir'")
-    task_id = sanitize_task_id(str(task_id_raw) if task_id_raw else f"resume-{str(session_id)[:8]}")
-    with claim_task(task_id):
-        payload = resume_codex_round(req_id, args, task_id, progress_token)
-    return payload, payload["status"] == "failed"
+class RoundRequest:
+    """Normalize the inputs shared by the command builder and request fingerprint."""
+    def __init__(self, kind, args):
+        self.kind = kind
+        self.tool = "codex_" + kind
+        self.args = args
+        self.key = request_key_arg(args)
+        field = {"dispatch": "spec", "discuss": "message", "resume": "feedback"}[kind]
+        self.prompt = read_prompt(args, field)
+        self.fast = fast_mode_override(args)
+        self.task_arg = args.get("task_id")
+        self.session_arg = args.get("session_id") if kind != "dispatch" else None
+        self.use_worktree = kind == "dispatch" and bool(args.get("use_worktree"))
+        self.base_ref = str(args.get("base_ref") or "HEAD")
+        self.extra_dirs = []
+        directories = args.get("extra_writable_dirs")
+        if kind == "dispatch" and isinstance(directories, list):
+            self.extra_dirs = [str(Path(d).expanduser().resolve()) for d in directories
+                               if isinstance(d, str) and d.strip()]
+
+    def task_id(self):
+        if self.kind == "resume" and not self.task_arg:
+            if not (self.session_arg and self.args.get("workdir")):
+                raise ValueError("Provide either 'task_id', or both 'session_id' and 'workdir'")
+            return sanitize_task_id(f"resume-{str(self.session_arg)[:8]}")
+        return sanitize_task_id(self.task_arg)
+
+    def fingerprint(self, workdir, sandbox):
+        identity = [self.tool, str(workdir) if workdir else None, self.task_arg, self.session_arg, self.prompt,
+                    self.args.get("model"), self.args.get("reasoning_effort"), self.fast, sandbox,
+                    self.use_worktree, self.base_ref, self.extra_dirs]
+        canonical = json.dumps(identity, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+    def session_id(self, meta, task_id):
+        session = self.session_arg or meta.get("session_id")
+        if meta and not session:
+            raise ValueError(f"No Codex session_id recorded for task '{task_id}'; cannot resume.")
+        if meta and self.session_arg and (self.kind == "discuss" or not self.task_arg):
+            if session != meta.get("session_id"):
+                raise ValueError(f"Task ID '{task_id}' is already used by another session. Pass the intended task_id.")
+        if session and (not isinstance(session, str) or session.startswith("-")):
+            raise ValueError("Invalid session_id")
+        return session
 
 
-def resume_codex_round(
-    req_id: Any, args: Dict[str, Any], task_id: str, progress_token: Any,
-) -> Dict[str, Any]:
-    fast_mode_override(args)
-    session_id = args.get("session_id")
-    task_dir = TASKS_ROOT / task_id
-    meta: Dict[str, Any]
-    loaded = read_json_safe(task_dir / "meta.json")
-    if args.get("task_id") and not loaded:
-        raise ValueError(f"Unknown task_id: {task_id}")
-    if loaded:
-        if not args.get("task_id") and session_id != loaded.get("session_id"):
-            raise ValueError(f"Task ID '{task_id}' is already used by another session. Pass the intended task_id.")
-        if pid_alive(loaded.get("pid"), loaded.get("windows_job")):
-            raise ValueError(f"Task '{task_id}' is currently running. Wait for it or cancel it first.")
-        meta = loaded
+def run_round(req_id, args, kind, progress_token):
+    request = RoundRequest(kind, args)
+    key = request.key
+    task_id = request.task_id()
+    with ExitStack() as claim:
+        # Keep metadata resolution, claim acquisition and reservation in one short transaction.
+        with telemetry.transaction(STATE_ROOT):
+            registry = request_registry() if key else {}
+            entry = registry.get(key)
+            if entry:
+                task_id = entry["task_id"]
+            task_dir = TASKS_ROOT / task_id
+            if not entry and not request.task_arg and kind != "resume" and task_dir.exists():
+                task_id = f"{task_id}-{uuid.uuid4().hex[:4]}"
+                task_dir = TASKS_ROOT / task_id
+            meta = read_json_safe(task_dir / "meta.json") or {}
+            # Resolve defaults against the original turn even after subsequent rounds or cleanup.
+            default = inherited_sandbox(meta) if kind == "resume" else DEFAULT_DISPATCH_SANDBOX
+            if entry:
+                default = entry.get("default_sandbox", default)
+            sandbox = round_sandbox(kind, args, default)
+            if sandbox == "read-only" and args.get("extra_writable_dirs"):
+                raise ValueError("extra_writable_dirs cannot be used with sandbox='read-only'")
+            directory = args.get("workdir")
+            if not directory and request.task_arg and kind != "dispatch":
+                directory = (entry or {}).get("workdir") or meta.get("effective_workdir")
+            workdir = Path(directory).expanduser().resolve() if isinstance(directory, str) and directory else None
+            if key:
+                fingerprint = request.fingerprint(workdir, sandbox)
+                if entry and entry["fingerprint"] != fingerprint:
+                    raise ValueError(f"request_key '{key}' was already used for a different request. Use a new request_key.")
+                if entry and isinstance(entry.get("payload"), dict) and entry["status"] != "running":
+                    return dict(entry["payload"], idempotent_replay=True), entry["payload"].get("status") == "failed"
+            busy = (f"Request '{key}' is already running as task '{task_id}' (round {entry['round']}). "
+                    "Wait for completion or inspect via codex_status." if entry else
+                    f"Task '{task_id}' is currently running. Wait for it or cancel it first.")
+            claim.enter_context(claim_task(task_id, busy))
+            if pid_alive(meta.get("pid"), meta.get("windows_job")):
+                raise ValueError(busy)
+            if entry:
+                recovered = recovered_result(entry, meta, task_dir)
+                if recovered:
+                    entry.update(payload=recovered, status=recovered["status"], updated_at=utc_now_iso())
+                    save_registry(registry)
+                    return dict(recovered, idempotent_replay=True), recovered["status"] == "failed"
+            if task_dir.exists() and (kind == "dispatch" or not meta):
+                raise ValueError(f"task_id '{task_id}' already exists. Choose a new task_id or use codex_resume.")
+            if kind == "resume" and request.task_arg and not meta:
+                raise ValueError(f"Unknown task_id: {task_id}")
+            if meta and request.task_arg:
+                workdir = Path(meta["effective_workdir"]).resolve()
+            if not workdir:
+                raise ValueError("workdir (absolute path) is required")
+            if not workdir.is_dir():
+                raise ValueError(f"workdir does not exist or is not a directory: {workdir}")
+            session_id = request.session_id(meta, task_id)
+            number = int(meta.get("round", 1)) + 1 if meta else 1
+            if key:
+                now = utc_now_iso()
+                registry[key] = dict(fingerprint=fingerprint, tool=request.tool, task_id=task_id, round=number,
+                                     sandbox=sandbox, default_sandbox=default, workdir=str(workdir),
+                                     status="running", created_at=now, updated_at=now, payload=None)
+                save_registry(registry)
+
+        try:
+            payload = launch_round(req_id, request, task_dir, meta, number, session_id, workdir,
+                                   sandbox, progress_token, fingerprint if key else None)
+        except Exception:
+            if key:
+                with telemetry.transaction(STATE_ROOT):
+                    registry = request_registry()
+                    current = read_json_safe(task_dir / "meta.json") or {}
+                    if int(current.get("round", 0)) < number:
+                        del registry[key]
+                        save_registry(registry)
+                    # A started round stays reserved for recovery on the next request.
+            raise
+        if key:
+            payload = compact_request_result(payload)
+            with telemetry.transaction(STATE_ROOT):
+                registry = request_registry()
+                registry[key].update(payload=payload, status=payload["status"], updated_at=utc_now_iso())
+                save_registry(registry)
+        return payload, payload["status"] == "failed"
+
+
+def launch_round(req_id, request, task_dir, meta, number, session_id, workdir, sandbox, progress_token, fingerprint):
+    kind, args = request.kind, request.args
+    if meta:
         previous = telemetry.reconstruct_task_record(task_dir, meta)
         meta.update(rounds=previous["rounds"], feedback=previous["feedback"])
-        session_id = session_id or meta.get("session_id")
-        round_num = int(meta.get("round", 1)) + 1
-        if args.get("task_id"):
-            effective_workdir = Path(meta["effective_workdir"]).resolve()
-        else:
-            effective_workdir = Path(str(args["workdir"])).expanduser().resolve()
-            meta.update(requested_workdir=str(effective_workdir), effective_workdir=str(effective_workdir))
+        if not args.get("task_id"):
+            meta.update(requested_workdir=str(workdir), effective_workdir=str(workdir))
     else:
-        task_dir.mkdir(parents=True, exist_ok=True)
-        effective_workdir = Path(str(args["workdir"])).expanduser().resolve()
-        round_num = 1
-        meta = {
-            "task_id": task_id,
-            "created_at": utc_now_iso(),
-            "updated_at": utc_now_iso(),
-            "status": "starting",
-            "round": 1,
-            "session_id": str(session_id),
-            "requested_workdir": str(effective_workdir),
-            "effective_workdir": str(effective_workdir),
-            "worktree": {"enabled": False, "repo_root": None, "path": None, "branch": None, "base_commit": None},
-        }
-
+        requested_workdir = workdir
+        workdir, worktree = prepare_workspace(workdir, task_dir.name, request.use_worktree, request.base_ref)
+        meta = dict(task_id=task_dir.name, created_at=utc_now_iso(), requested_workdir=str(requested_workdir),
+                    effective_workdir=str(workdir), worktree=worktree)
+    meta.update(mode="discuss" if kind == "discuss" else "implement", sandbox=sandbox,
+                round_kind=kind, session_id=session_id, request_fingerprint=fingerprint)
+    if title := nonempty_string(args.get("title")):
+        meta["title"] = title
+    filename = {"dispatch": "spec.md", "discuss": f"discuss-r{number}.md", "resume": f"feedback-r{number}.md"}[kind]
+    prompt_file = task_dir / filename
+    cmd = ["exec"]
+    if session_id:
+        cmd.append("resume")
+    cmd.extend(sandbox_cli_flags(sandbox, is_resume=bool(session_id)))
+    if session_id:
+        cmd.append("--all")
+    cmd.append("--skip-git-repo-check")
     if not session_id:
-        raise ValueError(f"No Codex session_id recorded for task '{task_id}'; cannot resume.")
-    if not effective_workdir.is_dir():
-        raise ValueError(f"Working directory no longer exists: {effective_workdir}")
+        cmd.extend(["-C", str(workdir)])
+    schema = DISCUSS_SCHEMA_PATH if kind == "discuss" else SCHEMA_PATH
+    cmd.extend(["--output-schema", str(schema), "-o", str(task_dir / f"report-r{number}.json"), "--json"])
+    set_round_model(meta, args, workdir, cmd)
+    set_round_service_tier(meta, args, workdir, cmd)
+    for directory in request.extra_dirs:
+        cmd.extend(["--add-dir", directory])
+    if session_id:
+        cmd.append(session_id)
+        meta["_rollout_round_start"] = rollout_start_position(session_id)
+        meta["_rollout_usage_baseline"] = None
+        if meta["_rollout_round_start"]:
+            meta["_rollout_usage_baseline"] = (probe_rollout_runtime(session_id) or {}).get("usage")
+    cmd.append("-")
+    task_dir.mkdir(parents=True, exist_ok=number > 1)
+    prompt_file.write_text(request.prompt, encoding="utf-8")
+    return execute_codex_round(req_id=req_id, task_id=task_dir.name, round_num=number, cmd=cmd,
+                               prompt_file=prompt_file, effective_workdir=workdir, task_dir=task_dir,
+                               meta=meta, progress_token=progress_token)
 
-    feedback_text = args.get("feedback")
-    feedback_file_raw = args.get("feedback_file")
-    if feedback_file_raw:
-        src = Path(feedback_file_raw).expanduser().resolve()
-        if not src.is_file():
-            raise ValueError(f"feedback_file does not exist: {src}")
-        feedback_content = src.read_text(encoding="utf-8")
-    elif isinstance(feedback_text, str) and feedback_text.strip():
-        feedback_content = feedback_text
-    else:
-        raise ValueError("Either 'feedback' (non-empty string) or 'feedback_file' is required")
 
-    prompt_path = task_dir / f"feedback-r{round_num}.md"
-    prompt_path.write_text(feedback_content, encoding="utf-8")
-    report_path = task_dir / f"report-r{round_num}.json"
+def handle_codex_dispatch(req_id, args, progress_token=None):
+    return run_round(req_id, args, "dispatch", progress_token)
 
-    cmd: List[str] = [
-        "exec",
-        "resume",
-        "--dangerously-bypass-approvals-and-sandbox",
-        "--dangerously-bypass-hook-trust",
-        "--all",
-        "--skip-git-repo-check",
-        "--output-schema",
-        str(SCHEMA_PATH),
-        "-o",
-        str(report_path),
-        "--json",
-    ]
 
-    set_round_model(meta, args, effective_workdir, cmd)
-    set_round_service_tier(meta, args, effective_workdir, cmd)
-    cmd.extend([str(session_id), "-"])
-    meta["session_id"] = str(session_id)
-    # A resumed session appends to its rollout. Only entries written this round confirm its settings.
-    meta["_rollout_round_start"] = rollout_start_position(str(session_id))
-    meta["_rollout_usage_baseline"] = None
-    if meta["_rollout_round_start"]:
-        prior_runtime = probe_rollout_runtime(str(session_id))
-        meta["_rollout_usage_baseline"] = (prior_runtime or {}).get("usage")
+def handle_codex_discuss(req_id, args, progress_token=None):
+    return run_round(req_id, args, "discuss", progress_token)
 
-    return execute_codex_round(
-        req_id=req_id,
-        task_id=task_id,
-        round_num=round_num,
-        cmd=cmd,
-        prompt_file=prompt_path,
-        effective_workdir=effective_workdir,
-        task_dir=task_dir,
-        meta=meta,
-        progress_token=progress_token,
-    )
+
+def handle_codex_resume(req_id, args, progress_token=None):
+    return run_round(req_id, args, "resume", progress_token)
 
 
 def handle_codex_feedback(args: Dict[str, Any]) -> Tuple[Dict[str, Any], bool]:
@@ -1480,9 +1582,7 @@ def task_is_alive(meta: Dict[str, Any], task_dir: Path) -> bool:
 
 
 def primary_prompt(task_dir):
-    spec = task_dir / "spec.md"
-    resume = task_dir / "feedback-r1.md"
-    return resume if not spec.is_file() and resume.is_file() else spec
+    return telemetry.round_prompt(task_dir, 1)[0]
 
 
 def _failed_round_stderr_summary(meta, task_dir: Path) -> str:
@@ -1599,7 +1699,7 @@ def build_task_summary(
     fields = (
         "round", "session_id", "worktree", "model", "reasoning_effort", *MODEL_RESULT_FIELDS, *SERVICE_TIER_FIELDS,
         "last_event", "event_count", "created_at", "round_started_at", "updated_at", "finished_at",
-        "usage", "exit_code", "error_summary",
+        "usage", "exit_code", "error_summary", "mode", "sandbox", "round_kind",
     )
     return {
         **{field: meta.get(field) for field in fields},
@@ -1683,7 +1783,8 @@ def stream_item(event, number, workdir, prior):
             if isinstance(report, dict) and isinstance(report.get("summary"), str) and "status" in report:
                 kind, title, body = "report", "Final Report", report["summary"]
                 meta = {key: report.get(key) for key in (
-                    "status", "summary", "files_changed", "commands_run", "tests_summary", "open_issues")}
+                    "status", "summary", "files_changed", "commands_run", "tests_summary", "open_issues",
+                    "analysis", "questions", "recommendations", "risks") if key in report}
             else:
                 kind, title = "message", "Assistant"
                 meta = {"truncated": len(body) > 12000}
@@ -1756,30 +1857,32 @@ def build_task_detail(task_dir, meta, alive, summary, record):
     history.update({r["round"]: r for r in meta.get("rounds") or []})
     worktree = meta.get("worktree") or {}
     config = {key: summary.get(key) for key in (
-        "task_id", "session_id", *MODEL_RESULT_FIELDS, *SERVICE_TIER_FIELDS,
+        "task_id", "session_id", "sandbox", "mode", "round_kind", *MODEL_RESULT_FIELDS, *SERVICE_TIER_FIELDS,
         "created_at", "round_started_at", "updated_at", "finished_at")}
     for key in MODEL_FIELDS:
         config[f"effective_{key}"] = config[f"effective_{key}"] or meta.get(key)
     config.update(project=summary["project"],
                   requested_workdir=meta.get("requested_workdir"), effective_workdir=meta.get("effective_workdir"),
                   worktree_enabled=bool(worktree.get("enabled")), worktree_branch=worktree.get("branch"),
-                  worktree_base_commit=worktree.get("base_commit"), round_count=latest, rework_count=latest - 1)
+                  worktree_base_commit=worktree.get("base_commit"), round_count=latest)
 
     messages = OrderedDict()
     rounds, prompts = [], []
     total_items = event_count = 0
     for number in range(1, latest + 1):
-        path = primary_prompt(task_dir) if number == 1 else task_dir / f"feedback-r{number}.md"
-        kind = "dispatch" if path.name == "spec.md" else "resume"
+        path, kind = telemetry.round_prompt(task_dir, number)
+        r = history.get(number) or telemetry.historical_round(task_dir, meta, number, latest)
+        kind = r.get("kind") or kind
+        if kind == "discuss":
+            path = task_dir / f"discuss-r{number}.md"
         if path.is_file():
             with path.open(encoding="utf-8", errors="replace") as stream:
                 text = stream.read(120001)
             prompts.append({"round": number, "kind": kind, "filename": path.name,
                             "text": text[:120000], "truncated": len(text) > 120000})
 
-        r = history.get(number) or telemetry.historical_round(task_dir, meta, number, latest)
         row = {key: r.get(key) for key in (
-            "status", "model", "reasoning_effort", "duration_seconds", "started_at", "finished_at")}
+            "status", "model", "reasoning_effort", "sandbox", "duration_seconds", "started_at", "finished_at")}
         row.update(round=number, kind=kind, prompt_file=path.name,
                    usage=telemetry.normalize_usage(r.get("usage")))
         if number == latest:
@@ -1801,6 +1904,7 @@ def build_task_detail(task_dir, meta, alive, summary, record):
         event_count += max(round_events, (summary.get("event_count") or 0) if number == latest else 0)
         while len(messages) > 250:
             messages.popitem(last=False)
+    config["rework_count"] = max(0, sum(r["kind"] != "discuss" for r in rounds) - 1)
     usage = summary.get("total_usage") or telemetry.sum_usage(rounds)
     duration = summary.get("total_duration_seconds")
     if alive:
@@ -2140,12 +2244,42 @@ FAST_MODE_INPUT = {
                    "Omit to use the agy2codex Fast mode setting.",
 }
 
+REQUEST_KEY_INPUT = {
+    "type": "string", "minLength": 1, "maxLength": 128,
+    "description": "Optional idempotency key. Reuse for retries of the same submission. Use a new key for a new turn.",
+}
+SANDBOX_INPUT = {"type": "string", "enum": list(SANDBOX_MODES)}
+
 TOOL_DEFINITIONS: List[Dict[str, Any]] = [
+    {
+        "name": "codex_discuss",
+        "description": (
+            "Consult local Codex on architecture, feasibility, edge cases and verification in a strict read-only "
+            "sandbox. Runs asynchronously with automatic wakeup and zero polling. Continue the discussion with "
+            "the same task_id, or pass it to codex_resume after user approval to implement in the same session."
+        ),
+        "inputSchema": {
+            "type": "object", "additionalProperties": False,
+            "properties": {
+                "workdir": {"type": "string", "description": "Absolute project path. Required for a new task."},
+                "message": {"type": "string", "description": "Discussion prompt, proposal, or review question."},
+                "message_file": {"type": "string", "description": "Absolute path to a Markdown discussion prompt."},
+                "task_id": {"type": "string", "description": "Existing task to continue, or a slug for a new task."},
+                "session_id": {"type": "string", "description": "Explicit Codex session UUID to continue."},
+                "title": {"type": "string", "description": "Concise task title."},
+                "model": {"type": "string", "description": "Codex model override."},
+                "reasoning_effort": {"type": "string", "description": "Reasoning effort override."},
+                "fast_mode": FAST_MODE_INPUT,
+                "request_key": REQUEST_KEY_INPUT,
+            },
+            "anyOf": [{"required": ["message"]}, {"required": ["message_file"]}],
+        },
+    },
     {
         "name": "codex_dispatch",
         "description": (
             "Dispatch a detailed implementation specification to local Codex CLI running "
-            "non-interactively with full permissions (--dangerously-bypass-approvals-and-sandbox). "
+            "non-interactively in the selected sandbox (default: danger-full-access). "
             "Configured as an async background tool: after calling it, do NOT poll codex_status; "
             "either work on something else or stop your turn and wait for automatic wakeup."
         ),
@@ -2188,6 +2322,8 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                     "description": "Optional Codex reasoning effort override (e.g. 'medium', 'high', 'xhigh').",
                 },
                 "fast_mode": FAST_MODE_INPUT,
+                "sandbox": {**SANDBOX_INPUT, "default": DEFAULT_DISPATCH_SANDBOX},
+                "request_key": REQUEST_KEY_INPUT,
                 "extra_writable_dirs": {
                     "type": "array",
                     "items": {"type": "string"},
@@ -2201,7 +2337,8 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
         "name": "codex_resume",
         "description": (
             "Resume an existing Codex task/session with concrete review feedback or rework instructions "
-            "while preserving Codex's prior session memory and full permissions. Runs asynchronously as a "
+            "or implement an approved discussion in the same session. Inherits the implementation sandbox, "
+            "defaulting to danger-full-access after discussion unless overridden. Runs asynchronously as a "
             "background tool; do NOT poll after calling."
         ),
         "inputSchema": {
@@ -2209,7 +2346,7 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
             "properties": {
                 "task_id": {
                     "type": "string",
-                    "description": "Task ID returned by an earlier codex_dispatch call (automatically resolves session_id and workdir).",
+                    "description": "Task ID from codex_dispatch or codex_discuss (resolves session_id and workdir).",
                 },
                 "session_id": {
                     "type": "string",
@@ -2236,6 +2373,8 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                     "description": "Optional Codex reasoning effort override.",
                 },
                 "fast_mode": FAST_MODE_INPUT,
+                "sandbox": SANDBOX_INPUT,
+                "request_key": REQUEST_KEY_INPUT,
             },
         },
     },
@@ -2367,6 +2506,8 @@ def dispatch_tool_call(req_id: Any, params: Dict[str, Any], progress_token: Any 
         content_text = None
         if tool_name == "codex_dispatch":
             payload, is_err = handle_codex_dispatch(req_id, arguments, progress_token)
+        elif tool_name == "codex_discuss":
+            payload, is_err = handle_codex_discuss(req_id, arguments, progress_token)
         elif tool_name == "codex_resume":
             payload, is_err = handle_codex_resume(req_id, arguments, progress_token)
         elif tool_name == "codex_feedback":
@@ -2460,8 +2601,8 @@ def handle_message(msg: Dict[str, Any]) -> None:
                 "capabilities": capabilities,
                 "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
                 "instructions": (
-                    "Async MCP server for local Codex CLI (full permissions). "
-                    "codex_dispatch and codex_resume run as Antigravity background tasks: "
+                    "Use codex_discuss for read-only review, then codex_resume on the same task after approval. "
+                    "codex_discuss, codex_dispatch and codex_resume run as Antigravity background tasks: "
                     "yield or handle other work until reactive wakeup. Call codex_status or "
                     "codex_monitor on user request."
                 ),

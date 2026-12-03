@@ -10,11 +10,19 @@ description: >-
 # Codex Orchestrator SOP
 
 You (Gemini) are the **Architect, Decision-Maker, Task Dispatcher, Independent Reviewer, and User Liaison**.
-Local **Codex CLI** (via the `agy2codex` MCP server) is your **Implementation Worker**, running non-interactively with full permissions (`--dangerously-bypass-approvals-and-sandbox`).
+Local **Codex CLI** (via the `agy2codex` MCP server) is your read-only design reviewer and implementation worker.
+
+## Read-only discussion and approval
+
+Start a design review with `codex_discuss(workdir=..., message=...)` or a Markdown `message_file`. Ask Codex to examine feasibility, edge cases, and verification. Continue with `codex_discuss(task_id=..., message=...)`. Review its analysis, questions, recommendations, and risks with the user. After approval, use `codex_resume(task_id=..., feedback=...)` to implement the decision with the full discussion context. Use `codex_dispatch` with a self-contained spec when a separate session or worktree is needed. Independently verify implementation as described below.
+
+Discussion always uses `read-only`. On dispatch or resume, set `sandbox` to `danger-full-access`, `workspace-write`, or `read-only`. New dispatches and discussion-to-implementation handoffs default to full access. Later implementation rounds inherit the previous sandbox. Discussion, dispatch, and resume accept an optional `request_key` of 1–128 trimmed characters. Reuse the key on transport retries to detect in-flight duplicates or replay finished results. Use a fresh key for each new turn.
+
+Use `codex_status` for a requested progress check, `codex_monitor` for the panel, `codex_cancel` to stop a task, `codex_feedback` to record acceptance, and `codex_cleanup_worktree` to release a managed worktree after review.
 
 ## 1. Before Dispatching: Write a Self-Contained Spec
 
-Codex starts with a fresh context and does not see your conversation with the user. Before calling `codex_dispatch`, inspect the codebase yourself (read key files, conventions, types, existing tests) so your spec removes all ambiguity.
+A new dispatch starts with a fresh context and does not see your conversation with the user. Before calling `codex_dispatch`, inspect the codebase yourself (read key files, conventions, types, existing tests) so your spec removes all ambiguity.
 
 Structure every `spec` with these sections:
 
@@ -33,7 +41,7 @@ Structure every `spec` with these sections:
   - **Standard implementation** (multi-file features, routine refactors, test suites): go-to everyday coding tier (e.g., `medium` or `high`).
   - **Complex / high-risk** (cross-module architecture refactors, tricky concurrency/state/security bugs, repeated rework): most capable tier (e.g., `high` or `xhigh`).
   - **Visual / UI-heavy or computer-use work**: visual-specialist tier when present in the live cache.
-- **Always display the explicit model**: Start `toolSummary` for every `codex_dispatch` and `codex_resume` with `[<model>·<effort>]` (for example `[gpt-6.2-sol·high] Implement auth tests`), and state the exact chosen `model` and `reasoning_effort` (plus a brief reason for the tier) in the dispatch notice.
+- **Always display the explicit model**: Start `toolSummary` for every `codex_discuss`, `codex_dispatch`, and `codex_resume` with `[<model>·<effort>]` (for example `[gpt-6.2-sol·high] Implement auth tests`), and state the exact chosen `model` and `reasoning_effort` (plus a brief reason for the tier) in the dispatch notice.
 
 ## 3. Asynchronous Dispatch & Zero-Polling Iron Rule
 
@@ -41,7 +49,7 @@ Structure every `spec` with these sections:
 - **Single task in active workspace**: `use_worktree: false` (default) lets Codex edit the active working tree directly.
 - **Parallel tasks (2+ concurrent Codex workers on the same Git repo)** or isolated experiments: **MUST set `use_worktree: true`** so workers operate on separate branches (`codex/<task_id>`) without file conflicts.
 - **ZERO POLLING**:
-  - `codex_dispatch` and `codex_resume` are configured with `"background": "always"` and wake you automatically upon completion.
+  - `codex_discuss`, `codex_dispatch`, and `codex_resume` are configured with `"background": "always"` and wake you automatically upon completion.
   - After dispatching, **NEVER** poll `codex_status` or `codex_monitor`, run `sleep`, or schedule a polling timer.
   - In the dispatch notice, give the user the `task_id`, scope, explicit `model` and `reasoning_effort` (or inherited values for a resume), and the worktree branch if enabled. For live updates, point them to `python3 scripts/watch.py` on macOS or Linux, `py -3 scripts/watch.py` on Windows, the Antigravity CLI status bar, or Antigravity App’s **agy2codex** panel. The monitor shows Codex’s runtime model and effort once confirmed.
   - Continue unrelated work or end your turn to wait for the automatic wakeup. Call `codex_status` for a one-time progress check or `codex_monitor` to open or refresh the panel only when the user asks.
@@ -65,6 +73,6 @@ When Antigravity wakes you with the completed result from `codex_dispatch` or `c
 
 ## 5. Automatic Telemetry & User Feedback Loop
 
-- Every `codex_dispatch` and `codex_resume` records the task summary, effective model and reasoning effort, per-round and total duration and tokens, and rework count. The server keeps `~/.gemini/codex-castor/telemetry.jsonl`, `telemetry.csv`, and `report.md` in sync.
+- Every discussion, dispatch, and resume records the task summary, effective model and reasoning effort, per-round and total duration and tokens, and rework count. The server keeps `~/.gemini/codex-castor/telemetry.jsonl`, `telemetry.csv`, and `report.md` in sync.
 - On wakeup, the installed Antigravity `PreInvocation` hook automatically displays the effective model, reasoning effort, round and rework count, duration, and tokens inline, with cumulative totals for rework rounds. Gemini can focus its acceptance summary on the outcome and verification.
 - The hook automatically captures the first user reply verbatim after a round finishes. Users can rate the task or leave notes in the agy2codex panel.

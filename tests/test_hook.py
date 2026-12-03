@@ -84,6 +84,15 @@ class HookUnitTests(unittest.TestCase):
         self.assertEqual(hook.safe_conversation_id("../"), "default")
         self.assertEqual(hook.safe_conversation_id("a" * 121), "a" * 120)
 
+    def test_discussion_round_labels_and_first_implementation(self):
+        meta = {"rounds": [{"round": n, "kind": kind} for n, kind in enumerate(
+            ("discuss", "discuss", "resume", "resume"), 1)]}
+        for lang, labels in (("zh", ["第 2 轮 · 讨论 |", "第 3 轮 |", "第 4 轮（返工 1 次）"]),
+                             ("en", ["Round 2 (discuss) |", "Round 3 |", "Round 4 (1 rework)"])):
+            with mock.patch.dict(os.environ, CODEX_CASTOR_LANG=lang):
+                for number, label in enumerate(labels, 2):
+                    self.assertIn(label, hook.format_wakeup_summary("design", number, meta))
+
     def test_user_prompt_removes_only_wrapping_newlines(self):
         self.assertEqual(hook.user_prompt("  plain input  \n"), "plain input")
         content = "header<USER_REQUEST>\r\n\r\n  保留  \n\r\n</USER_REQUEST>\n<ADDITIONAL_METADATA>"
@@ -222,6 +231,17 @@ class HookSubprocessTests(unittest.TestCase):
             "Round 3 (2 reworks) | total 12.01s | total 10,000 tokens"
         ))
         self.assertEqual(read(self.state_path())["announced"], {"reworked": [2, 3]})
+
+    def test_discuss_background_wakeup_tracks_user_reply(self):
+        task = self.task("design", round=2, rounds=[{"round": 2, "kind": "discuss"}])
+        self.append(user("start"), call("mcp_agy2codex_codex_discuss"), launch("conv/design", "codex_discuss"))
+        self.invoke("start")
+        self.append(wakeup("conv/design", result("design", 2)))
+        self.invoke(markdown="> **[agy2codex Hook · auto]** `design` (completed) | `unknown` (`unknown`) | "
+                             "Round 2 (discuss) | 1.00s | tokens —")
+        self.append(user("approved"))
+        self.invoke("approved")
+        self.assertEqual(self.prompts(task), {2: "approved"})
 
     def test_current_rework_falls_back_to_top_level_metrics_and_preserves_zero(self):
         self.task(

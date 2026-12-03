@@ -14,7 +14,7 @@ MODULE_DIR = HERE if (HERE / "telemetry.py").is_file() else HERE.parent / "mcp"
 if str(MODULE_DIR) not in sys.path:
     sys.path.insert(0, str(MODULE_DIR))
 
-CODEX_TOOLS = ("codex_dispatch", "codex_resume")
+CODEX_TOOLS = ("codex_dispatch", "codex_discuss", "codex_resume")
 LAUNCH = re.compile(r"Tool is running as a background task with task id:\s*(\S+)")
 WAKEUP = re.compile(r'Task id "([^"]+)"\s*$')
 SENDER = re.compile(r"(?:^|\s)sender=(\S+)")
@@ -165,9 +165,14 @@ def format_wakeup_summary(task, number, meta):
     lang = resolve_locale()
     chinese = lang == "zh"
     round_label = f"第 {number} 轮" if chinese else f"Round {number}"
-    if number > 1:
-        round_label += (f"（返工 {number - 1} 次）" if chinese else
-                        f" ({number - 1} {'rework' if number == 2 else 'reworks'})")
+    discussions = sum(r.get("kind") == "discuss" and r.get("round", 0) <= number
+                      for r in meta.get("rounds") or [] if isinstance(r, dict))
+    reworks = number - discussions - 1
+    if round_entry.get("kind") == "discuss":
+        round_label += " · 讨论" if chinese else " (discuss)"
+    elif reworks > 0:
+        round_label += (f"（返工 {reworks} 次）" if chinese else
+                        f" ({reworks} {'rework' if reworks == 1 else 'reworks'})")
 
     if type(duration) in (int, float):
         duration_label = f"{duration:.2f}s"
