@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install, update, or remove the Codex Castor Gemini integration."""
+"""Install, update, or remove the agy2codex Gemini integration."""
 
 import argparse
 import json
@@ -15,11 +15,10 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "mcp"))
 
 from castor_platform import (
-    WINDOWS, command_targets, configure_stdio, executable_path, find_codex as discover_codex,
-    python_shell_command, replace_file,
+    INSTALL_NAMESPACE, SERVER_NAME, WINDOWS, command_targets, configure_stdio, executable_path,
+    find_codex as discover_codex, python_shell_command, replace_file,
 )
 
-SERVER_NAME = "codex-castor"
 START_MARKER = "<!-- codex-castor:start -->"
 END_MARKER = "<!-- codex-castor:end -->"
 LEGACY_REPLY_RULE = (
@@ -112,13 +111,13 @@ def config_update(data, entry):
 def hooks_update(path, entry):
     raw, data = read_json_object(path)
     if entry is None:
-        if SERVER_NAME not in data:
+        if INSTALL_NAMESPACE not in data:
             return raw, None
-        del data[SERVER_NAME]
+        del data[INSTALL_NAMESPACE]
     else:
-        if json.dumps(data.get(SERVER_NAME), sort_keys=True) == json.dumps(entry, sort_keys=True):
+        if json.dumps(data.get(INSTALL_NAMESPACE), sort_keys=True) == json.dumps(entry, sort_keys=True):
             return raw, None
-        data[SERVER_NAME] = entry
+        data[INSTALL_NAMESPACE] = entry
     return raw, json_bytes(data)
 
 
@@ -278,11 +277,11 @@ def run(args):
     config_dir = gemini / "config"
     config_path = config_dir / "mcp_config.json"
     hooks_path = config_dir / "hooks.json"
-    install_dir = config_dir / SERVER_NAME
+    install_dir = config_dir / INSTALL_NAMESPACE
     hook_target = install_dir / "hook.py"
     skill_dir = config_dir / "skills" / "codex-orchestrator"
     rules_path = gemini / "GEMINI.md"
-    state_dir = gemini / SERVER_NAME
+    state_dir = gemini / INSTALL_NAMESPACE
     cli_settings = gemini / "antigravity-cli" / "settings.json"
     statusline_target = install_dir / "statusline.py"
 
@@ -370,9 +369,9 @@ def run(args):
         else:
             print(f"Preserve runtime state at {state_dir}" if args.dry_run else f"Runtime state preserved at {state_dir}")
         if not args.dry_run:
-            print(f"Codex Castor uninstalled from {gemini}")
+            print(f"{SERVER_NAME} uninstalled from {gemini}")
     elif not args.dry_run:
-        print(f"Codex Castor configured in {config_path}")
+        print(f"{SERVER_NAME} configured in {config_path}")
         print(f"PreInvocation hook configured in {hooks_path}")
         print(f"Server, schema, and hook in {install_dir}")
         print(f"Skill in {skill_dir}")

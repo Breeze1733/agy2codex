@@ -192,7 +192,7 @@ class ScriptTests(unittest.TestCase):
                                 text=True, timeout=5, check=True)
         self.assertIn("{summary,backfill,feedback,export}", result.stdout)
         expected = read_json(EXAMPLE)
-        entry = expected["mcpServers"]["codex-castor"]
+        entry = expected["mcpServers"]["agy2codex"]
         entry["command"] = str(python)
         entry["args"] = [str(self.install_dir / "server.py")]
         entry["env"]["CODEX_BIN"] = str(self.codex)
@@ -210,7 +210,7 @@ class ScriptTests(unittest.TestCase):
         subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv)], env=env, check=True, timeout=25)
         python = venv / ("Scripts/python.exe" if WINDOWS else "bin/python3")
         self.run_script(INSTALL, env=env, python=str(python))
-        entry = read_json(self.config)["mcpServers"]["codex-castor"]
+        entry = read_json(self.config)["mcpServers"]["agy2codex"]
         self.assertEqual(entry["command"], str(python))
         self.assertEqual(entry["env"]["CODEX_BIN"], str(self.codex))
 
@@ -483,7 +483,7 @@ class ScriptTests(unittest.TestCase):
             self.assertEqual(installer.main(), 0)
             self.assertTrue(stdout.write.called)
             self.assertIn("Codex executable not found", stderr.write.call_args_list[0].args[0])
-        env = read_json(self.config)["mcpServers"]["codex-castor"]["env"]
+        env = read_json(self.config)["mcpServers"]["agy2codex"]["env"]
         self.assertEqual(env, {"PYTHONUNBUFFERED": "1"})
 
     def test_repo_only_doctor_uses_real_mcp_without_installing(self):
@@ -585,7 +585,7 @@ class ScriptTests(unittest.TestCase):
         self.run_script(INSTALL)
         (self.install_dir / "report.schema.json").write_text('{"required": ["status"]}', encoding="utf-8")
         config = read_json(self.config)
-        config["mcpServers"]["codex-castor"]["tools"]["codex_resume"]["background"] = "off"
+        config["mcpServers"]["agy2codex"]["tools"]["codex_resume"]["background"] = "off"
         self.config.write_text(json.dumps(config), encoding="utf-8")
         checks = self.doctor(expected=1)
         self.assertEqual(checks["installed_files"]["status"], "FAIL")
@@ -593,7 +593,7 @@ class ScriptTests(unittest.TestCase):
         self.assertIn("codex_resume.background", checks["mcp_config"]["message"])
         self.assertEqual(checks["mcp_stdio_handshake"]["status"], "PASS")
 
-        config["mcpServers"]["codex-castor"]["timeoutSeconds"] = 10
+        config["mcpServers"]["agy2codex"]["timeoutSeconds"] = 10
         self.config.write_text(json.dumps(config), encoding="utf-8")
         self.assertIn("timeoutSeconds", self.doctor(expected=1)["mcp_config"]["message"])
 

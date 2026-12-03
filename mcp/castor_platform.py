@@ -15,6 +15,8 @@ from contextlib import contextmanager
 from pathlib import Path
 
 WINDOWS = os.name == "nt"
+SERVER_NAME = "agy2codex"
+INSTALL_NAMESPACE = "codex-castor"
 POSIX_BIN_DIRS = ("/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin")
 ZH_STATUSES = {
     "running": "运行中", "starting": "启动中", "completed": "已完成", "failed": "失败",

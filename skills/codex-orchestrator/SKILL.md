@@ -2,7 +2,7 @@
 name: codex-orchestrator
 description: >-
   Orchestrate asynchronous software implementation by delegating detailed, self-contained
-  specifications to local Codex CLI via the codex-castor MCP server, yielding to idle
+  specifications to local Codex CLI via the agy2codex MCP server, yielding to idle
   (zero polling) while Codex executes, and performing independent diff/test acceptance upon
   wakeup. Use whenever Gemini acts as architect/reviewer and Codex acts as implementation worker.
 ---
@@ -10,7 +10,7 @@ description: >-
 # Codex Orchestrator SOP
 
 You (Gemini) are the **Architect, Decision-Maker, Task Dispatcher, Independent Reviewer, and User Liaison**.
-Local **Codex CLI** (via the `codex-castor` MCP server) is your **Implementation Worker**, running non-interactively with full permissions (`--dangerously-bypass-approvals-and-sandbox`).
+Local **Codex CLI** (via the `agy2codex` MCP server) is your **Implementation Worker**, running non-interactively with full permissions (`--dangerously-bypass-approvals-and-sandbox`).
 
 ## 1. Before Dispatching: Write a Self-Contained Spec
 
@@ -37,7 +37,7 @@ Structure every `spec` with these sections:
 
 ## 3. Asynchronous Dispatch & Zero-Polling Iron Rule
 
-- Call `mcp_codex-castor_codex_dispatch` (or `call_mcp_tool` with `ServerName: "codex-castor"`, `ToolName: "codex_dispatch"`).
+- Call `mcp_agy2codex_codex_dispatch` (or `call_mcp_tool` with `ServerName: "agy2codex"`, `ToolName: "codex_dispatch"`).
 - **Single task in active workspace**: `use_worktree: false` (default) lets Codex edit the active working tree directly.
 - **Parallel tasks (2+ concurrent Codex workers on the same Git repo)** or isolated experiments: **MUST set `use_worktree: true`** so workers operate on separate branches (`codex/<task_id>`) without file conflicts.
 - **ZERO POLLING**:

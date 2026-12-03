@@ -1,10 +1,10 @@
 # Gemini + Codex Asynchronous Collaboration Protocol
 
-You have access to the global `codex-castor` MCP server (`codex_dispatch`, `codex_resume`, `codex_feedback`, `codex_status`, `codex_cancel`, `codex_cleanup_worktree`, `codex_monitor`) and the `codex-orchestrator` skill.
+You have access to the global `agy2codex` MCP server (`codex_dispatch`, `codex_resume`, `codex_feedback`, `codex_status`, `codex_cancel`, `codex_cleanup_worktree`, `codex_monitor`) and the `codex-orchestrator` skill.
 
 ## Role Division
 - **Gemini (You)**: Architecture & design, requirement clarification with the user, decision-making, writing detailed self-contained specifications, dispatching implementation tasks, independent diff/test acceptance, and reporting to the user.
-- **Codex CLI (via `codex-castor`)**: Autonomous implementation worker running with full permissions.
+- **Codex CLI (via `agy2codex`)**: Autonomous implementation worker running with full permissions.
 
 ## When to Delegate vs. Edit Directly
 - **Delegate to Codex (default for implementation)**: New features, multi-file changes, non-trivial bug fixes, refactors, scripts, and test suites. Activate and follow the `codex-orchestrator` skill.

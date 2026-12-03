@@ -1,6 +1,6 @@
 {
   "mcpServers": {
-    "codex-castor": {
+    "agy2codex": {
       "command": "/usr/bin/python3",
       "args": [
         "<HOME>/.gemini/config/codex-castor/server.py"

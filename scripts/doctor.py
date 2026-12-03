@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check Codex Castor configuration and exercise its MCP stdio connection."""
+"""Check agy2codex configuration and exercise its MCP stdio connection."""
 
 import argparse
 import json
@@ -14,9 +14,10 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "mcp"))
 
-from castor_platform import WINDOWS, command_targets, configure_stdio, executable_path, find_codex
+from castor_platform import (
+    INSTALL_NAMESPACE, SERVER_NAME, WINDOWS, command_targets, configure_stdio, executable_path, find_codex,
+)
 
-SERVER_NAME = "codex-castor"
 TIMEOUT = 5
 MONITOR_URI = "ui://codex-castor/monitor.html"
 MONITOR_MIME = "text/html;profile=mcp-app"
@@ -124,7 +125,7 @@ def check_hooks(hooks_path, hook_script):
         data = json.loads(hooks_path.read_text(encoding="utf-8-sig"), parse_constant=reject_json_constant)
     except (OSError, ValueError) as exc:
         return check(name, "FAIL", f"{hooks_path}: {exc}")
-    entry = data.get(SERVER_NAME) if isinstance(data, dict) else None
+    entry = data.get(INSTALL_NAMESPACE) if isinstance(data, dict) else None
     handlers = entry.get("PreInvocation") if isinstance(entry, dict) else None
     if isinstance(handlers, list):
         for handler in handlers:
@@ -132,7 +133,7 @@ def check_hooks(hooks_path, hook_script):
                 continue
             if command_targets(handler.get("command"), hook_script):
                 return check(name, "PASS", str(hooks_path))
-    return check(name, "FAIL", f"{hooks_path}: {SERVER_NAME}.PreInvocation must reference {hook_script}")
+    return check(name, "FAIL", f"{hooks_path}: {INSTALL_NAMESPACE}.PreInvocation must reference {hook_script}")
 
 
 def check_rules(path):
@@ -201,7 +202,7 @@ def exchange(process, output):
     initialized = request(1, "initialize", {
         "protocolVersion": "2025-03-26",
         "capabilities": {},
-        "clientInfo": {"name": "codex-castor-doctor", "version": "1.1"},
+        "clientInfo": {"name": f"{SERVER_NAME}-doctor", "version": "1.1"},
     })
     server_info = initialized.get("serverInfo")
     if not isinstance(server_info, dict) or server_info.get("name") != SERVER_NAME:
@@ -338,7 +339,7 @@ def main():
         entry = {}
     else:
         config_dir = gemini / "config"
-        server = config_dir / SERVER_NAME / "server.py"
+        server = config_dir / INSTALL_NAMESPACE / "server.py"
         skill = config_dir / "skills" / "codex-orchestrator" / "SKILL.md"
         analytics = server.with_name("analytics.py")
         hook_script = server.with_name("hook.py")

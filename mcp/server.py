@@ -26,7 +26,6 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, BinaryIO, Dict, Iterator, List, Optional, Tuple
 
-SERVER_NAME = "codex-castor"
 SERVER_VERSION = "1.2.0"
 DEFAULT_PROTOCOL_VERSION = "2025-03-26"
 SUPPORTED_PROTOCOL_VERSIONS = ("2024-11-05", DEFAULT_PROTOCOL_VERSION, "2025-06-18", "2025-11-25")
@@ -36,7 +35,9 @@ if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
 import telemetry
-from castor_platform import WINDOWS, build_env, configure_stdio, executable_path, find_codex, pid_alive, read_json_file
+from castor_platform import (
+    SERVER_NAME, WINDOWS, build_env, configure_stdio, executable_path, find_codex, pid_alive, read_json_file,
+)
 from composer_bridge import ComposerBridge
 
 if WINDOWS:
@@ -81,7 +82,7 @@ TOKEN_USAGE_FIELDS = telemetry.TOKEN_FIELDS
 
 def log_err(msg: str) -> None:
     ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    sys.stderr.write(f"[{ts}] [codex-castor] {msg}\n")
+    sys.stderr.write(f"[{ts}] [{SERVER_NAME}] {msg}\n")
     sys.stderr.flush()
 
 

@@ -56,7 +56,7 @@ if args[0] == "app-server":
         stream.write(str(os.getpid()) + "\\n")
     initialize = json.loads(sys.stdin.readline())
     assert initialize["id"] == 1 and initialize["method"] == "initialize"
-    assert initialize["params"]["clientInfo"]["name"] == "codex-castor"
+    assert initialize["params"]["clientInfo"]["name"] == "agy2codex"
     assert initialize["params"]["clientInfo"]["version"]
     print(json.dumps({"method": "fixture/unrelated"}))
     print(json.dumps({"id": 1, "result": {}}), flush=True)
@@ -463,7 +463,7 @@ class ServerTests(ServerHarness):
 
     def test_json_rpc_protocol(self):
         initialized = self.receive(self.send("initialize", {"protocolVersion": "2025-03-26"}))
-        self.assertEqual(initialized["result"]["serverInfo"], {"name": "codex-castor", "version": "1.2.0"})
+        self.assertEqual(initialized["result"]["serverInfo"], {"name": "agy2codex", "version": "1.2.0"})
         self.assertEqual(initialized["result"]["protocolVersion"], "2025-03-26")
         self.assertEqual(initialized["result"]["capabilities"], {
             "tools": {"listChanged": False}, "resources": {"listChanged": False}, "logging": {},
@@ -1044,7 +1044,7 @@ class ServerTests(ServerHarness):
         for note in self.notifications:
             self.assertEqual(note["method"], "notifications/message")
             self.assertEqual(note["params"]["level"], "info")
-            self.assertEqual(note["params"]["logger"], "codex-castor")
+            self.assertEqual(note["params"]["logger"], "agy2codex")
             self.assertTrue(note["params"]["data"].startswith("[progress · tag-model·high]"))
 
         self.notifications.clear()
