@@ -1,4 +1,21 @@
-node_modules/
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
 .local/
+
+# OS & editor
 .DS_Store
 Thumbs.db
+*.swp
+*.swo
+.vscode/
+.idea/
+
+# Local runtime state / temp files
+.codex-castor-state/
+*.log
+*.tmp

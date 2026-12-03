@@ -1,5 +1,7 @@
 # agy2codex (Antigravity ↔ Codex MCP 桥)
 
+基于 https://github.com/JAY201368/codex-castor 进行个性化改造
+
 在 Antigravity 聊天里，请它用 `agy2codex` 向 Codex 征询方案、继续讨论或落实已确认的任务。发给 Codex 的内容由 Antigravity 组织，Codex 的追问和结果通过工具返回。每个协作会话在 Codex App Server 中有独立上下文，并绑定到对应的工作区目录（`cwd`）。请复用同一个 `conversation_id` 来继续讨论和实现。
 
 ## 动机

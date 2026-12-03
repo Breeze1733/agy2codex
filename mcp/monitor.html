@@ -1,0 +1,2254 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Codex Castor 监控面板</title>
+<style>
+:root {
+  color-scheme: light;
+  --fb-bg: #f8f9fb; --fb-surface: #fff; --fb-subtle: #f2f4f7;
+  --fb-text: #182336; --fb-text-2: #475569; --fb-text-3: #606d7f;
+  --fb-border: #d5dbe3; --fb-border-2: #e4e8ee;
+  --fb-accent: #2563eb; --fb-success: #15803d; --fb-warning: #b45309; --fb-danger: #dc2626;
+  --bg: var(--color-background-primary, var(--fb-bg));
+  --surface: var(--color-background-secondary, var(--fb-surface));
+  --subtle: var(--color-background-tertiary, var(--fb-subtle));
+  --text: var(--color-text-primary, var(--fb-text));
+  --secondary: var(--color-text-secondary, var(--fb-text-2));
+  --muted: var(--color-text-tertiary, var(--fb-text-3));
+  --border: var(--color-border-primary, var(--fb-border));
+  --line: var(--color-border-secondary, var(--fb-border-2));
+  --accent: var(--color-text-info, var(--fb-accent));
+  --success: var(--color-text-success, var(--fb-success));
+  --warning: var(--color-text-warning, var(--fb-warning));
+  --danger: var(--color-text-danger, var(--fb-danger));
+  --danger-ink: #ffffff;
+  --quota-green: #1e9e4a;
+  --quota-blue: #2f7cf6;
+  --quota-yellow: #d99100;
+  --quota-red: #dc362e;
+  --ring: var(--color-ring-primary, var(--accent));
+  --wash: color-mix(in srgb, var(--accent) 10%, transparent);
+  --good: color-mix(in srgb, var(--success) 10%, transparent);
+  --bad: color-mix(in srgb, var(--danger) 8%, transparent);
+  --warm: color-mix(in srgb, var(--warning) 10%, transparent);
+  --dots: radial-gradient(circle, color-mix(in srgb, var(--text) 4%, transparent) 1px, transparent 1px);
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif);
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --fb-bg: #12161d; --fb-surface: #1b2029; --fb-subtle: #242b36;
+  --fb-text: #ecf0f5; --fb-text-2: #bdc7d4; --fb-text-3: #9ca9ba;
+  --fb-border: #394351; --fb-border-2: #303946;
+  --fb-accent: #60a5fa; --fb-success: #4ade80; --fb-warning: #fbbf24; --fb-danger: #f87171;
+  --danger-ink: #12161d;
+  --quota-green: #4ade80;
+  --quota-blue: #60a5fa;
+  --quota-yellow: #facc15;
+  --quota-red: #f87171;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--text); font-size: 13px; line-height: 1.5; }
+main { max-width: 1560px; margin: auto; padding: 0 clamp(12px, 2.8vw, 40px) 32px; }
+h1, h2, h3, p, dl, dd, pre, blockquote { margin: 0; }
+h1 { font-size: 1.05rem; font-weight: 650; letter-spacing: -.035em; }
+h2 { font-size: 16px; letter-spacing: -.025em; font-weight: 650; }
+h3 { font-size: 13.5px; font-weight: 600; line-height: 1.38; }
+button, input, select { font: inherit; color: var(--text); }
+button, select, input { border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
+button { cursor: pointer; min-height: 28px; padding: 2px 9px; font-size: 12px; font-weight: 550; }
+button:hover, select:hover { border-color: var(--muted); }
+button:disabled { cursor: wait; opacity: .65; }
+:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+input { padding: 3px 8px; caret-color: var(--accent); }
+input::placeholder { color: var(--muted); }
+::selection { background: var(--wash); color: var(--text); }
+svg { flex: none; vertical-align: middle; }
+.mono, code, pre, time, .metric-value, td.numeric { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.masthead, .toolbar, .section-head, .row, .brand, .group, .status, .activity, .stars,
+.detail-bar, .title-row, .feedback-row, .chips, .stream-heading, .icon-button { display: flex; align-items: center; gap: 8px; }
+.masthead, .toolbar, .section-head { justify-content: space-between; }
+.masthead { min-height: 58px; padding-block: 6px; flex-wrap: wrap; align-content: center; row-gap: 6px;
+  border-bottom: 1px solid var(--line); background-image: var(--dots); background-size: 8px 8px; }
+.brand { gap: 9px; } .mark { color: var(--accent); }
+.pill, .status { display: inline-flex; align-items: center; gap: 5px; padding: 2px 7px; border-radius: 5px;
+  white-space: nowrap; flex: none;
+  background: var(--subtle); color: var(--secondary); font-size: 11px; font-weight: 550; line-height: 1.5; }
+.masthead-actions { display: flex; align-items: center; gap: 6px; max-width: 100%; margin-inline-start: auto; }
+.lang-toggle { min-height: 25px; border-radius: 20px; }
+.quota-chip { display: inline-flex; align-items: center; flex-wrap: wrap; row-gap: 4px; max-width: 100%; margin-inline-start: auto;
+  padding: 3px 9px; border-radius: 20px; font-size: 11px; line-height: 1.2; }
+.quota-window { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
+  color: var(--quota-color); transition: color 240ms ease; }
+.quota-window + .quota-window { border-inline-start: 1px solid var(--border); margin-inline-start: 7px; padding-inline-start: 7px; }
+.quota-window.green { --quota-color: var(--quota-green); }
+.quota-window.blue { --quota-color: var(--quota-blue); }
+.quota-window.yellow { --quota-color: var(--quota-yellow); }
+.quota-window.red { --quota-color: var(--quota-red); }
+.quota-label { color: var(--secondary); }
+.quota-meter { width: 24px; height: 4px; border-radius: 4px; overflow: hidden; background: var(--line); }
+.quota-fill { display: block; height: 100%; border-radius: inherit; background-color: var(--quota-color);
+  transition: width 240ms ease, background-color 240ms ease; }
+.fast-pill { color: var(--warning); background: var(--warm); }
+.running, .starting, .info { color: var(--accent); background-color: var(--wash); }
+.completed, .saved { color: var(--success); background-color: var(--good); }
+.failed, .error { color: var(--danger); background-color: var(--bad); }
+.dot { display: inline-block; width: 7px; height: 7px; border-radius: 100%; background: var(--muted); flex: none; }
+.dot.running, .dot.starting { background: var(--accent); animation: pulse 2s ease-in-out infinite; }
+.dot.completed { background: var(--success); } .dot.failed { background: var(--danger); }
+@keyframes pulse { 50% { opacity: .55; } }
+.toolbar { margin: 18px 0 22px; gap: 8px; flex-wrap: wrap; }
+.group { gap: 2px; background: var(--subtle); padding: 3px; border-radius: 8px; width: fit-content; }
+.group button { border: 1px solid transparent; background: transparent; color: var(--secondary); }
+.group button[aria-pressed="true"] { background: var(--surface); border-color: var(--border); color: var(--text); box-shadow: 0 1px 3px #0001; }
+.primary button { min-height: 32px; font-size: 13px; padding-inline: 14px; }
+.small-group { padding: 2px; } .small-group button { font-size: 11.5px; min-height: 22px; padding: 1px 7px; }
+#filters { background: transparent; padding: 0; gap: 0; margin-inline-start: auto; max-width: 100%; flex-wrap: wrap; }
+#filters button { display: inline-flex; align-items: center; gap: 5px; background: var(--subtle);
+  min-height: 26px; padding: 6px 9px; line-height: 12px; border-radius: 0; white-space: nowrap;
+  font-variant-numeric: tabular-nums; }
+#filters button:first-child { border-radius: 6px 0 0 6px; }
+#filters button:last-child { border-radius: 0 6px 6px 0; }
+#filters button[aria-pressed="true"] { background: var(--surface); }
+.section { margin-top: 22px; }
+.section-head { min-height: 25px; margin-bottom: 10px; gap: 10px; flex-wrap: wrap; }
+.section-head .row { gap: 7px; }
+.card-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.task-card, .panel, .kpis > div, .empty { background: var(--surface); border: 1px solid var(--border); border-radius: 11px; }
+.task-card { min-width: 0; height: 302px; padding: 14px 15px; display: grid;
+  grid-template-rows: 38px 22px 22px 38px 34px minmax(0, 1fr); gap: 8px; cursor: pointer;
+  transition: border-color .16s, box-shadow .16s; }
+.task-card:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); box-shadow: 0 4px 12px #0000000d; }
+.title-row { align-items: start; min-width: 0; gap: 7px; }
+.title-row .dot { margin-top: 6px; }
+.title-row h3, .preview-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.title-row h3 { flex: 1; }
+.card-meta, .card-meta > span { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.card-meta { gap: 10px; white-space: nowrap; color: var(--secondary); font-size: 11px; font-variant-numeric: tabular-nums; }
+.card-meta .project-meta { flex: 1; }
+.card-model { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.card-model .model-pill { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.project-meta span, .project-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-group + .project-group { margin-top: 8px; }
+.project-toggle { width: 100%; display: flex; align-items: center; gap: 8px; padding: 11px 12px;
+  text-align: left; border-radius: 8px; font-size: 13px; }
+.project-name { font-weight: 600; }
+.project-info { margin-left: auto; color: var(--muted); white-space: nowrap; font-size: 11px; font-variant-numeric: tabular-nums; }
+.project-toggle svg { color: var(--secondary); }
+.project-chevron { transition: transform 160ms ease-out; }
+.project-toggle[aria-expanded="true"] .project-chevron { transform: rotate(90deg); }
+.project-group .card-grid { margin: 10px 0 16px; }
+.chevron { color: var(--muted); transition: transform .16s; }
+.task-card:hover .chevron { transform: translateX(2px); color: var(--accent); }
+.preview-text { align-self: start; font-size: 12.5px; line-height: 1.48; color: var(--secondary); }
+.activity { min-width: 0; background: var(--subtle); border: 1px solid var(--line); border-radius: 7px; padding: 0 9px; color: var(--secondary); gap: 7px; }
+.activity-text { font-size: 12px; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.activity .pill { font-size: 10px; padding: 1px 5px; }
+.feedback-form { display: grid; align-content: start; gap: 7px; }
+.task-card .feedback-form { padding-top: 10px; border-top: 1px solid var(--line); cursor: default; }
+.feedback-row { gap: 5px; min-width: 0; }
+.stars { gap: 0; } .star { width: 24px; min-height: 24px; height: 24px; padding: 0; background: transparent; border: 0; color: var(--muted); }
+.star:hover, .star.filled { color: var(--warning); }
+.feedback-row select { height: 26px; min-height: 26px; font-size: 11.5px; min-width: 0; width: 92px; margin-left: auto; }
+.feedback-row input { flex: 1; min-width: 0; height: 28px; font-size: 12px; }
+.save { min-width: 61px; height: 28px; display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
+.save.error { border-color: var(--danger); color: var(--danger); }
+.cancel { height: 26px; min-height: 26px; font-size: 11.5px; color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 48%, var(--border)); background: var(--surface);
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease; }
+.cancel:hover:not(:disabled):not(.confirm) { border-color: var(--danger); background: var(--bad);
+  color: color-mix(in srgb, var(--danger) 88%, var(--text)); }
+.cancel.confirm { background: var(--danger); border-color: var(--danger); color: var(--danger-ink); }
+.cancel.confirm:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 88%, var(--text));
+  border-color: color-mix(in srgb, var(--danger) 88%, var(--text)); }
+.card-model .cancel { margin-left: auto; flex: none; height: 22px; min-height: 22px; padding: 0 8px;
+  font-size: 11px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; }
+.empty { padding: 28px; color: var(--secondary); background-image: var(--dots); background-size: 8px 8px; }
+.notice { padding: 8px 12px; color: var(--danger); background: var(--bad); border-radius: 6px; }
+body.overlay-open { overflow: hidden; min-height: 100dvh; }
+.sheet-backdrop { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+  background: color-mix(in srgb, var(--bg) 42%, rgba(15,23,42,.16));
+  -webkit-backdrop-filter: blur(10px) saturate(1.15); backdrop-filter: blur(10px) saturate(1.15); }
+.level-2 { z-index: 40; padding: clamp(12px, 2.2vw, 24px); }
+.level-3 { z-index: 60; padding: clamp(20px, 3.2vw, 38px); }
+.sheet-panel { width: 100%; height: 100%; max-width: 1460px; display: flex; flex-direction: column;
+  overflow: hidden; background: var(--bg); border: 1px solid var(--border); border-radius: 14px;
+  box-shadow: 0 18px 48px rgba(15,23,42,.18); animation: sheet-in 160ms ease-out; }
+.level-3 .sheet-panel { max-width: 1432px; }
+:root[data-theme="dark"] .sheet-backdrop { background: rgba(6,9,15,.56);
+  -webkit-backdrop-filter: blur(12px) saturate(1.1); backdrop-filter: blur(12px) saturate(1.1); }
+:root[data-theme="dark"] .sheet-panel { box-shadow: 0 22px 56px rgba(0,0,0,.55); }
+@keyframes sheet-in { from { opacity: .3; transform: translateY(5px); } }
+.sheet-header { display: flex; align-items: start; gap: 8px; flex: none; padding: 12px clamp(10px, 2vw, 24px);
+  background: var(--surface); border-bottom: 1px solid var(--line); }
+.sheet-header > :first-child { flex: 1; min-width: 0; }
+.sheet-header > :empty { display: none; }
+.sheet-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 0 clamp(10px, 2vw, 24px) 16px; }
+.level-3 .sheet-body { padding-top: 16px; }
+.detail-bar { align-items: start; flex-wrap: wrap; }
+.reading-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.detail-name { flex: 1; min-width: 120px; overflow-wrap: anywhere; }
+.detail-name h2 { font-size: 18px; } .detail-name .row { flex-wrap: wrap; }
+.secondary { color: var(--secondary); } .muted { color: var(--muted); font-size: 12px; }
+.panel { padding: 16px; margin-top: 12px; min-width: 0; }
+.config { display: grid; grid-template-columns: auto minmax(0,1fr); font-size: 12px; }
+.config dt, .config dd { border-top: 1px solid var(--line); padding: 8px; overflow-wrap: anywhere; }
+.config dt { color: var(--secondary); padding-left: 0; }
+.chips { flex-wrap: wrap; gap: 5px; min-width: 0; } .chips > * { overflow-wrap: anywhere; }
+.chips > .pill { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.metrics, .kpis { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+.metric, .kpis > div { padding: 11px; min-width: 0; background: var(--subtle); border-radius: 7px; }
+.metric dt, .kpis dt, .breakdown dt { color: var(--secondary); font-size: 11.5px; }
+.metric-value, .kpis dd { display: block; font-size: 17px; letter-spacing: -.035em; margin: 3px 0; }
+.breakdown { display: flex; flex-wrap: wrap; gap: 10px 24px; margin-top: 12px; }
+.breakdown dd { font-family: var(--mono); }
+.banner { margin-top: 12px; padding: 8px; background: var(--wash); border-radius: 6px; overflow-wrap: anywhere; }
+.table-scroll { overflow-x: auto; margin-top: 12px; }
+table { border-collapse: collapse; text-align: left; width: 100%; font-variant-numeric: tabular-nums; font-size: 12px; }
+th, td { padding: 8px; border-bottom: 1px solid var(--line); white-space: nowrap; } th { color: var(--secondary); font-weight: 550; }
+.prompt-surface { height: 280px; overflow: auto; padding: 14px; background: var(--subtle); border-radius: 7px; }
+.stream-viewport { height: 360px; overflow: auto; padding-right: 4px; }
+.full-prompt { font-size: 14px; }
+.full-prompt .prose > pre { max-height: none; }
+.sheet-header .prompt-tabs { margin: 10px 0 0; flex-wrap: nowrap; max-width: 100%; overflow-x: auto; }
+.sheet-header .prompt-tabs button { flex: none; }
+.prompt-tabs { margin-bottom: 8px; flex-wrap: wrap; }
+.prose { line-height: 1.6; overflow-wrap: anywhere; }
+.prose > * { max-width: 78ch; } .prose > * + * { margin-top: .65em; }
+.prose h3 { font-size: 16px; } .prose h4, .prose h5 { margin-bottom: 0; font-size: 14px; }
+.prose ul, .prose ol { padding-left: 21px; margin-bottom: 0; }
+.prose blockquote { padding-left: 10px; border-left: 2px solid var(--border); color: var(--secondary); }
+.prose hr { border: 0; border-top: 1px solid var(--border); margin-inline: 0; }
+code, pre { font-size: .94em; } pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.prose code, .output { background: var(--subtle); border-radius: 4px; }
+.prose code { padding: 1px 3px; } .output { padding: 9px; max-height: 240px; overflow: auto; }
+.prompt-surface .prose code, .prompt-surface .output { background: var(--surface); border: 1px solid var(--line); }
+.prompt-surface .output code { background: transparent; border: 0; padding: 0; }
+.skeleton { height: 42px; background: var(--subtle); border-radius: 6px; }
+.stream { display: grid; gap: 7px; }
+.event { min-width: 0; padding: 9px 10px; border: 1px solid var(--line); border-radius: 7px; }
+.stream-heading { min-width: 0; overflow-wrap: break-word; }
+.stream-heading > strong { flex: 1; min-width: 0; }
+.stream-heading time { font-size: 11px; color: var(--muted); }
+.event summary { cursor: pointer; }
+.event summary .stream-heading { display: inline-flex; flex: 1; width: calc(100% - 20px); max-width: calc(100% - 20px); vertical-align: middle; }
+.stream-heading > .command-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stream-heading .exit-code { margin-left: auto; }
+.stream-icon { color: var(--muted); }
+.stream-icon.file_change, .stream-icon.search { color: color-mix(in srgb, var(--accent) 42%, var(--secondary)); }
+.stream-icon.report, .stream-icon.command-completed { color: var(--success); }
+.stream-icon.error, .stream-icon.command-failed { color: var(--danger); }
+.event .prose, .event .chips, .event pre, .report-field, .event details { margin-top: 7px; }
+.history-hint { margin-bottom: 10px; }
+.report { background: var(--good); border-color: color-mix(in srgb, var(--success) 30%, var(--border)); }
+.milestone { font-size: 11.5px; color: var(--secondary); display: flex; align-items: center; gap: 8px; margin: 4px 0; }
+.milestone::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.reply { margin: 7px 0; display: flex; gap: 8px; align-items: baseline; overflow-wrap: anywhere; }
+#analytics .kpis > div { background: var(--surface); } .export-hint { color: var(--muted); margin-top: 14px; overflow-wrap: anywhere; font-size: 11.5px; }
+@media (min-width: 660px) {
+  .card-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .kpis { grid-template-columns: repeat(3,minmax(0,1fr)); }
+}
+@media (min-width: 720px) {
+  .config { grid-template-columns: auto minmax(0,1fr) auto minmax(0,1fr); }
+  .metrics { grid-template-columns: repeat(4,minmax(0,1fr)); }
+}
+@media (min-width: 1040px) {
+  .card-grid { grid-template-columns: repeat(3,minmax(0,1fr)); }
+  .kpis { grid-template-columns: repeat(6,minmax(0,1fr)); }
+}
+@media (max-width: 360px) {
+  .masthead .brand { gap: 4px; }
+  #filters button { padding-inline: 7px; }
+  .task-card { padding-inline: 10px; } .cancel { padding-inline: 5px; }
+  .panel { padding: 11px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+</style>
+</head>
+<body>
+<main id="home-layer">
+  <header class="masthead">
+    <div class="brand">
+      <svg class="mark" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M3 18Q13 23 21 5" fill="none" stroke="currentColor" stroke-width="1.1"/>
+        <path d="m9 4 1.6 4.4L15 10l-4.4 1.6L9 16l-1.6-4.4L3 10l4.4-1.6zM19 1l.9 2.6L22.5 4.5l-2.6.9L19 8l-.9-2.6-2.6-.9 2.6-.9z" fill="currentColor"/>
+      </svg>
+      <h1>Codex Castor</h1><span id="preview" class="pill" data-copy="preview" hidden>预览</span>
+    </div>
+    <div id="masthead-actions" class="masthead-actions">
+      <button id="quota-chip" type="button" class="quota-chip" hidden></button>
+      <button id="lang-toggle" type="button" class="pill lang-toggle" aria-label="切换为英文 (EN)">EN</button>
+    </div>
+  </header>
+  <div class="toolbar" id="toolbar">
+    <div class="group primary" role="group" aria-label="视图" data-aria-copy="view">
+      <button type="button" id="show-tasks" aria-pressed="true" data-copy="tasks">任务</button>
+      <button type="button" id="show-analytics" aria-pressed="false" data-copy="analytics">统计</button>
+    </div>
+    <div class="group small-group" id="filters" role="group" aria-label="筛选任务" data-aria-copy="filterTasks">
+      <button type="button" id="all" aria-pressed="true">全部</button>
+      <button type="button" id="active-only" aria-pressed="false"><span>运行中</span></button>
+      <button type="button" id="rated" aria-pressed="false">已评分</button>
+      <button type="button" id="unrated" aria-pressed="false">未评分</button>
+    </div>
+  </div>
+  <p id="notice" class="notice" role="status" hidden></p>
+  <div id="tasks">
+    <section id="live-section" class="section" hidden><div class="section-head"></div><div class="card-grid"></div></section>
+    <section id="project-section" class="section" hidden><div class="section-head"><h2 data-copy="byProject">按项目</h2></div><div id="projects"></div></section>
+    <p id="task-empty" class="empty" hidden></p>
+  </div>
+  <div id="analytics" hidden></div>
+</main>
+<div id="detail-layer" class="sheet-backdrop level-2" role="dialog" aria-modal="true" aria-label="会话详情" data-aria-copy="sessionDetails" hidden>
+  <div class="sheet-panel">
+    <div class="sheet-header"><div id="detail-heading"></div><div id="detail-language"></div></div>
+    <p class="notice" role="status" hidden></p>
+    <div id="detail" class="sheet-body"></div>
+  </div>
+</div>
+<div id="sub-layer" class="sheet-backdrop level-3" role="dialog" aria-modal="true" aria-labelledby="sub-title" hidden>
+  <div class="sheet-panel">
+    <div class="sheet-header"><div id="sub-heading"></div><div id="sub-language"></div></div>
+    <p class="notice" role="status" hidden></p>
+    <div id="sub-body" class="sheet-body" tabindex="0"></div>
+  </div>
+</div>
+<script>
+"use strict";
+const I18N = {
+  zh: {
+    title: "Codex Castor 监控面板",
+    switchLanguage: "切换为英文 (EN)",
+    preview: "预览", tasks: "任务", analytics: "统计", view: "视图", filterTasks: "筛选任务",
+    all: "全部", active: "运行中", rated: "已评分", unrated: "未评分", byProject: "按项目",
+    quota: "Codex 配额", quotaPlan: "Codex 配额 ({plan})",
+    quotaWindow: "{label}: 剩余 {remaining}%（已用 {used}%）", quotaReset: "，重置于 {time}",
+    quotaUpdated: "更新于 {time}", quotaRefreshing: "正在刷新配额…", quotaRefresh: "点击刷新",
+    quotaFailed: "配额更新失败：{error}",
+    running: "运行中", starting: "启动中", completed: "已完成", failed: "失败",
+    cancelled: "已取消", interrupted: "已中断", unknown: "未知", info: "信息", idle: "空闲", launching: "正在启动",
+    accepted: "已采纳", partial: "部分采纳", rework: "需返工", rejected: "已拒绝", abandoned: "已放弃",
+    dispatch: "派发", resume: "返工",
+    runtimeSource: "运行时", configSource: "配置", overrideSource: "指定覆盖",
+    previousRoundSource: "上一轮", settingsSource: "Castor 设置",
+    live: "实时", cancel: "取消", cancelTask: "取消任务", confirmCancel: "确认取消", confirmCancelAria: "确认取消",
+    modelEmpty: "模型 —", fast: "极速", noPrompt: "暂无提示词记录。", unassigned: "未归类",
+    totalTokens: "总 Token", elapsed: "已耗时", duration: "耗时",
+    modelTooltip: "模型：{model}", effortTooltip: "推理强度：{effort}", openSession: "打开会话 {name}",
+    undecided: "未选择", quickNote: "快速备注…", evaluationNotes: "评价备注…",
+    save: "保存", saving: "保存中…", saved: "已保存", retry: "重试",
+    feedbackSaved: "反馈已保存。", saveFeedback: "保存反馈", saveFailed: "保存失败",
+    score: "{n} / 5 分", stars: "5 星中的 {n} 星", evaluationFor: "评价 {name}",
+    rating: "评分", verdict: "评价结论", feedbackNote: "反馈备注",
+    back: "返回", sessionDetails: "会话详情", loadingSession: "正在加载会话…",
+    sessionMissing: "未找到会话 · {id}", config: "配置", taskId: "任务 ID", sessionId: "会话 ID",
+    model: "模型", reasoningEffort: "推理强度", effort: "推理强度", serviceTier: "服务档位",
+    defaultTier: "默认", workspace: "工作区", requested: "请求目录 · {dir}",
+    worktree: "工作树", directWorkspace: "直接工作区", rounds: "轮次",
+    round: "第 {n} 轮", singleRound: "第 1 轮", roundCount: "共 {n} 轮（返工 {r} 次）",
+    roundCountSingleRework: "共 {n} 轮（返工 {r} 次）",
+    schedule: "时间线", created: "创建", started: "开始", updated: "更新", finished: "结束",
+    runtime: "运行状态", status: "状态", exit: "退出码 {code}", liveElapsed: "实时运行耗时",
+    cached: "缓存占比 {pct}", activity: "活动", eventsRound: "条事件 · 第 {n} 轮",
+    input: "输入", cachedInput: "缓存输入", output: "输出", reasoningOutput: "推理输出",
+    roundColumn: "轮次", kind: "类型", tokens: "Token",
+    prompt: "提示词", formatted: "格式化", raw: "原文", copy: "复制", copied: "已复制",
+    fullView: "全屏查看", fullPrompt: "全屏查看提示词", fullStream: "全屏查看消息流",
+    promptFormat: "提示词格式", promptRound: "提示词轮次", roundFile: "第 {n} 轮 · {file}",
+    promptExcerpt: "提示词节选 · {file}", promptSummary: "提示词摘要",
+    loadingPrompt: "正在加载提示词…", loadingMessages: "正在加载消息…", copyUnavailable: "当前宿主不支持复制。",
+    messageStream: "消息流", streamFilter: "筛选消息流", messages: "消息", commands: "命令", files: "文件",
+    recentOnly: "当前仅显示近期活动，重启 MCP 服务后可加载完整会话历史。",
+    streamCount: "显示最新 {shown} / 共 {total} 条流事件", noStream: "暂无匹配的流事件。",
+    outputTruncated: "输出已截断", messageTruncated: "消息已截断", stderr: "标准错误输出",
+    tests: "测试情况", commandsRun: "执行过的命令", openIssues: "遗留问题",
+    assistant: "助手", assistantReport: "助手报告", reasoning: "推理过程", error: "错误",
+    command: "命令", toolCall: "工具调用", finalReport: "最终报告", turnCompleted: "轮次已完成",
+    turnFailed: "轮次失败", roundStart: "第 {n} 轮 · {kind}", editingFiles: "正在编辑 {n} 个文件",
+    changedFiles: "已修改 {n} 个文件", editingPaths: "正在编辑 {paths}", changedPaths: "已修改 {n} 个文件：{paths}",
+    fileUpdate: "修改", fileAdd: "新增", fileDelete: "删除", reasoningActivity: "正在推理…",
+    evaluation: "评价与反馈", firstReplies: "首条回复记录",
+    noAnalytics: "暂无统计数据。", connecting: "正在连接 Codex Castor…",
+    totalTasks: "总任务数", completionRate: "完成率", firstPassRate: "一次通过率",
+    avgDuration: "平均耗时", avgRating: "平均评分", modelEffort: "模型 × 推理强度",
+    taskCount: "任务数", avgTime: "平均耗时", avgTokens: "平均 Token", reworkRate: "返工率",
+    noTelemetry: "暂无任务遥测数据。", localExports: "本地导出 · ",
+    noActive: "当前无运行中的任务。", noRated: "暂无已评分任务。", noUnrated: "暂无未评分任务。",
+    noSessions: "暂无会话记录，派发任务后将显示在此处。",
+    monitorFailed: "监控刷新失败：{error}", invalidResponse: "监控响应无效", requestTimeout: "请求超时",
+    cancellationFailed: "取消失败", noActiveProcess: "未找到此任务正在运行的 Codex 进程。",
+    taskCancelled: "任务已取消", toolFailed: "工具调用失败",
+    closed: "监控面板已关闭", loadFailed: "无法加载监控结果。", hostCancelled: "宿主已取消初始监控请求。",
+    initFailed: "监控面板初始化失败。",
+  },
+  en: {
+    title: "Codex Castor Monitor",
+    switchLanguage: "Switch to Simplified Chinese (中文)",
+    preview: "Preview", tasks: "Tasks", analytics: "Analytics", view: "View", filterTasks: "Filter tasks",
+    all: "All", active: "Active", rated: "Rated", unrated: "Unrated", byProject: "By Project",
+    quota: "Codex quota", quotaPlan: "Codex quota ({plan})",
+    quotaWindow: "{label}: {remaining}% left ({used}% used)", quotaReset: ", resets {time}",
+    quotaUpdated: "Updated {time}", quotaRefreshing: "Refreshing quota…", quotaRefresh: "Click to refresh",
+    quotaFailed: "Quota update failed. {error}",
+    running: "Running", starting: "Starting", completed: "Completed", failed: "Failed",
+    cancelled: "Cancelled", interrupted: "Interrupted", unknown: "Unknown", info: "Info", idle: "Idle", launching: "launching",
+    accepted: "Accepted", partial: "Partial", rework: "Rework", rejected: "Rejected", abandoned: "Abandoned",
+    dispatch: "Dispatch", resume: "Resume",
+    runtimeSource: "runtime", configSource: "config", overrideSource: "override",
+    previousRoundSource: "previous round", settingsSource: "castor settings",
+    live: "Live", cancel: "Cancel", cancelTask: "Cancel task", confirmCancel: "Confirm", confirmCancelAria: "Confirm cancel",
+    modelEmpty: "Model —", fast: "Fast", noPrompt: "No prompt recorded.", unassigned: "Unassigned",
+    totalTokens: "Total tokens", elapsed: "Elapsed time", duration: "Duration",
+    modelTooltip: "Model: {model}", effortTooltip: "Reasoning effort: {effort}", openSession: "Open session {name}",
+    undecided: "Undecided", quickNote: "Quick note…", evaluationNotes: "Evaluation notes…",
+    save: "Save", saving: "Saving…", saved: "Saved", retry: "Retry",
+    feedbackSaved: "Feedback saved.", saveFeedback: "Save feedback", saveFailed: "Save failed",
+    score: "{n} / 5", stars: "{n} of 5 stars", evaluationFor: "Evaluation for {name}",
+    rating: "Rating", verdict: "Verdict", feedbackNote: "Feedback note",
+    back: "Back", sessionDetails: "Session details", loadingSession: "Loading session…",
+    sessionMissing: "Session not found · {id}", config: "Configuration", taskId: "Task ID", sessionId: "Session ID",
+    model: "Model", reasoningEffort: "Reasoning effort", effort: "Effort", serviceTier: "Service tier",
+    defaultTier: "Default", workspace: "Workspace", requested: "Requested · {dir}",
+    worktree: "Worktree", directWorkspace: "Direct workspace", rounds: "Rounds",
+    round: "Round {n}", singleRound: "1 round", roundCount: "{n} rounds ({r} reworks)",
+    roundCountSingleRework: "{n} rounds ({r} rework)",
+    schedule: "Schedule", created: "Created", started: "Started", updated: "Updated", finished: "Finished",
+    runtime: "Runtime Status", status: "Status", exit: "exit {code}", liveElapsed: "Live elapsed time",
+    cached: "{pct} cached", activity: "Activity", eventsRound: "events · Round {n}",
+    input: "Input", cachedInput: "Cached input", output: "Output", reasoningOutput: "Reasoning output",
+    roundColumn: "Round", kind: "Kind", tokens: "Tokens",
+    prompt: "Prompt", formatted: "Formatted", raw: "Raw", copy: "Copy", copied: "Copied",
+    fullView: "Full view", fullPrompt: "Open prompt in full view", fullStream: "Open message stream in full view",
+    promptFormat: "Prompt format", promptRound: "Prompt round", roundFile: "Round {n} · {file}",
+    promptExcerpt: "Prompt excerpt · {file}", promptSummary: "Prompt summary",
+    loadingPrompt: "Loading prompt", loadingMessages: "Loading messages", copyUnavailable: "Copy unavailable in this host.",
+    messageStream: "Message Stream", streamFilter: "Stream filter", messages: "Messages", commands: "Commands", files: "Files",
+    recentOnly: "Showing recent activity. Restart the MCP server to load full session history.",
+    streamCount: "Showing latest {shown} of {total} stream items", noStream: "No matching stream items.",
+    outputTruncated: "Output truncated", messageTruncated: "Message truncated", stderr: "Stderr output",
+    tests: "Tests", commandsRun: "Commands run", openIssues: "Open issues",
+    assistant: "Assistant", assistantReport: "Assistant report", reasoning: "Reasoning", error: "Error",
+    command: "Command", toolCall: "Tool call", finalReport: "Final Report", turnCompleted: "Turn completed",
+    turnFailed: "Turn failed", roundStart: "Round {n} · {kind}", editingFiles: "Editing {n} files",
+    changedFiles: "Changed {n} files", editingPaths: "editing {paths}", changedPaths: "changed {n} file(s): {paths}",
+    fileUpdate: "update", fileAdd: "add", fileDelete: "delete", reasoningActivity: "reasoning...",
+    evaluation: "Evaluation", firstReplies: "First replies",
+    noAnalytics: "No analytics available.", connecting: "Connecting to Codex Castor…",
+    totalTasks: "Total tasks", completionRate: "Completion rate", firstPassRate: "First-pass rate",
+    avgDuration: "Avg duration", avgRating: "Avg rating", modelEffort: "Model × Reasoning Effort",
+    taskCount: "Tasks", avgTime: "Avg Time", avgTokens: "Avg Tokens", reworkRate: "Rework Rate",
+    noTelemetry: "No task telemetry yet.", localExports: "Local exports · ",
+    noActive: "No active tasks.", noRated: "No rated tasks.", noUnrated: "No unrated tasks.",
+    noSessions: "No sessions yet. Dispatched tasks will appear here.",
+    monitorFailed: "Monitor update failed. {error}", invalidResponse: "Invalid monitor response", requestTimeout: "Request timed out",
+    cancellationFailed: "Cancellation failed", noActiveProcess: "No active Codex process found for this task_id.",
+    taskCancelled: "Task cancelled", toolFailed: "Tool call failed",
+    closed: "Monitor closed", loadFailed: "Could not load the monitor result.", hostCancelled: "The host cancelled the initial monitor request.",
+    initFailed: "Monitor initialization failed.",
+  },
+};
+
+const localeStorageKey = "codex-castor-lang";
+function normalizeLocale(value) {
+  const normalized = value?.trim().toLowerCase();
+  if (normalized === "zh" || normalized === "zh-cn") return "zh";
+  if (normalized === "en" || normalized === "en-us") return "en";
+}
+function resolveLocale() {
+  const query = normalizeLocale(new URLSearchParams(window.location.search).get("lang"));
+  if (query) return query;
+  try { return normalizeLocale(window.localStorage.getItem(localeStorageKey)) || "zh"; }
+  catch { return "zh"; }
+}
+let locale = resolveLocale();
+const formatLocale = () => locale === "zh" ? "zh-CN" : "en-US";
+
+function t(key, vars = {}) {
+  const copy = Object.hasOwn(I18N[locale], key) ? I18N[locale][key] :
+    Object.hasOwn(I18N.en, key) ? I18N.en[key] : key;
+  return copy.replace(/\{(\w+)\}/g, (placeholder, name) => vars[name] ?? placeholder);
+}
+function applyStaticCopy() {
+  document.documentElement.lang = locale === "zh" ? "zh-CN" : "en";
+  document.title = t("title");
+  for (const el of document.querySelectorAll("[data-copy]")) el.textContent = t(el.dataset.copy);
+  for (const el of document.querySelectorAll("[data-aria-copy]")) el.setAttribute("aria-label", t(el.dataset.ariaCopy));
+  const toggle = languageToggle;
+  toggle.textContent = locale === "zh" ? "EN" : "中文";
+  toggle.title = t("switchLanguage");
+  toggle.setAttribute("aria-label", toggle.title);
+}
+function setLocale(next) {
+  const normalized = normalizeLocale(next);
+  if (!normalized || normalized === locale) return;
+  const previous = locale;
+  locale = normalized;
+  try { window.localStorage.setItem(localeStorageKey, locale); } catch {}
+  if (preview) updateDemoCopy(previous);
+  sectionKeys.clear();
+  for (const el of document.querySelectorAll(".task-card, .replies")) delete el.renderKey;
+  applyStaticCopy();
+  paintNotice();
+  render();
+}
+
+
+const protocol = "2026-01-26";
+const parentWindow = window.parent;
+const preview = parentWindow === window || new URLSearchParams(window.location.search).get("demo") === "1";
+const byId = id => document.getElementById(id);
+const tasksView = byId("tasks");
+const analyticsView = byId("analytics");
+const pending = new Map();
+const feedbackDrafts = new Map();
+const savingFeedback = new Set();
+const feedbackMessages = new Map();
+const languageToggle = byId("lang-toggle");
+let notice = null;
+const detailView = byId("detail");
+const homeLayer = byId("home-layer");
+const detailLayer = byId("detail-layer");
+const subLayer = byId("sub-layer");
+const expandedProjects = new Set();
+let subView = "";
+let detail = null;
+let detailState;
+let listScroll = 0;
+const sectionKeys = new Map();
+let nextId = 2;
+let parentOrigin = "*";
+let ready = false;
+let disposed = false;
+const taskFilters = ["all", "active-only", "rated", "unrated"];
+let filter = "all";
+let selected = "";
+let missingSelected = false;
+let count = 0;
+let total = 0;
+let tasks = [];
+let analytics;
+let quota = null;
+let refreshingQuota = false;
+let telemetryDir = "~/.gemini/codex-castor";
+let view = "tasks";
+const CONFIRM_TIMEOUT_MS = 4000;
+let confirmTask = null;
+let confirmTimer = null;
+let cancelling = null;
+let pollTimer;
+let tickTimer;
+let resizeObserver;
+let refreshInFlight = false;
+let refreshQueued = false;
+let generation = 0;
+let receivedResult = false;
+
+function post(message) {
+  parentWindow.postMessage({jsonrpc: "2.0", ...message}, parentOrigin);
+}
+
+function call(name, args) {
+  const id = nextId++;
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      pending.delete(id);
+      post({method: "notifications/cancelled", params: {requestId: id, reason: "Request timed out"}});
+      reject(copyError("requestTimeout"));
+    }, 15000);
+    pending.set(id, {resolve, reject, timeout});
+    post({id, method: "tools/call", params: {name, arguments: args}});
+  });
+}
+
+function hostContext(context) {
+  const root = document.documentElement;
+  if (context?.theme === "dark" || context?.theme === "light") root.dataset.theme = context.theme;
+  for (const [key, value] of Object.entries(context?.styles?.variables ?? {})) {
+    if (key.startsWith("--")) {
+      if (typeof value === "string") root.style.setProperty(key, value);
+      else if (value === null) root.style.removeProperty(key);
+    }
+  }
+}
+
+function toolPayload(result) {
+  if (result?.structuredContent) return result.structuredContent;
+  const text = result?.content?.[0]?.text;
+  try { return JSON.parse(text); } catch { return null; }
+}
+
+function copyError(key, detail) {
+  const error = new Error(t(key));
+  error.copyKey = key;
+  error.detail = detail;
+  return error;
+}
+function errorText(error) {
+  if (!error?.copyKey) return error?.message || "";
+  return t(error.copyKey, {error: errorText(error.detail)});
+}
+function showNotice(error) {
+  notice = error;
+  paintNotice();
+}
+function paintNotice() {
+  const text = errorText(notice);
+  for (const el of document.querySelectorAll(".notice")) {
+    el.textContent = text;
+    el.hidden = !text;
+  }
+}
+
+function live(task) {
+  return !!task && (task.status === "running" || task.status === "starting") && task.alive !== false;
+}
+
+function isRated(task) {
+  return task?.feedback?.rating != null && task.feedback.rating > 0;
+}
+
+function sameRound(task, other) {
+  return task.task_id === other?.task_id && task.round === other.round;
+}
+
+function summaryDetail(task) {
+  const prompt = task.prompt_preview || task.task_summary;
+  const round = task.round || 1;
+  const kinds = {cmd_start: "command", cmd_done: "command", file: "file_change", message: "message",
+    search: "search", tool: "tool", thinking: "reasoning", error: "error"};
+  const messages = [];
+  for (const activity of task.recent_activities || []) {
+    const kind = kinds[activity.kind];
+    if (!kind) continue;
+    const raw = activity.text || "";
+    const exit = raw.match(/^✗\(rc=(-?\d+)\)/);
+    const content = (activity.report_summary || raw.replace(/^(?:✗\(rc=[^)]+\)|[▶✓✗✎💬🔎⚙💭⚠])\uFE0F?\s*/u, "")).trim();
+    if (!content || content === "turn.failed") continue;
+    if (kind === "error" && /is ignoring|--dangerously-bypass-hook-trust/.test(content)) continue;
+    const status = kind === "error" || raw.startsWith("✗") ? "failed" :
+      activity.kind === "cmd_start" ? (live(task) ? "running" : "info") : "completed";
+    const text = kind === "message" && content.startsWith("{") && !activity.report_summary ? "Assistant report" : content;
+    const title = {message: "Assistant", reasoning: "Reasoning", error: "Error"}[kind];
+    messages.push({round, kind, status, ts: activity.ts, title: title || text, body: title ? text : "",
+      meta: exit ? {exit_code: Number(exit[1])} : {}});
+  }
+  return {task_id: task.task_id, summary_only: true,
+    prompts: prompt ? [{round: 1, filename: "", text: prompt, truncated: true}] : [],
+    messages, total_stream_items: messages.length};
+}
+
+function setSnapshot(data, {detailOnly = false} = {}) {
+  if (!data || !Array.isArray(data.tasks)) return false;
+  const now = performance.now();
+  const serverTime = Date.parse(data.server_time);
+  function withClock(task) {
+    const start = Date.parse(task.round_started_at || task.created_at);
+    const end = live(task) ? serverTime : Date.parse(task.finished_at || task.updated_at);
+    const fallback = Number.isFinite(end - start) ? (end - start) / 1000 : 0;
+    return {...task, receivedAt: now, elapsed: Math.max(0, task.elapsed_seconds ?? fallback)};
+  }
+  if (!detailOnly) tasks = data.tasks.map(withClock);
+  if (data.selected_task) {
+    const index = tasks.findIndex(task => task.task_id === data.selected_task.task_id);
+    const updated = withClock(data.selected_task);
+    if (index < 0) tasks.push(updated);
+    else tasks[index] = updated;
+  } else if (detailOnly && selected) {
+    tasks = tasks.filter(task => task.task_id !== selected);
+    detail = null;
+  }
+  count = data.active_count ?? tasks.filter(live).length;
+  total = data.total ?? tasks.length;
+  analytics = data.analytics;
+  if ("quota" in data) quota = data.quota || null;
+  telemetryDir = data.telemetry_dir || telemetryDir;
+  if (data.task_detail?.task_id === selected) detail = data.task_detail;
+  else if (detailOnly && data.selected_task?.task_id === selected) detail = summaryDetail(data.selected_task);
+  receivedResult = true;
+  if (confirmTask && !tasks.some(task => sameRound(task, confirmTask) && live(task))) clearConfirm();
+  if (selected && !detailOnly) renderTasks();
+  render();
+  return true;
+}
+
+function schedule() {
+  clearTimeout(pollTimer);
+  if (ready && !preview && !disposed && !refreshInFlight) {
+    pollTimer = setTimeout(refresh, count > 0 || live(selectedTask()) ? 1000 : 8000);
+  }
+}
+
+async function refresh() {
+  if (preview) { if (selectedTask()) detail = demoDetail(selectedTask()); render(); return; }
+  if (!ready || disposed) return;
+  if (refreshInFlight) { refreshQueued = true; return; }
+  clearTimeout(pollTimer);
+  refreshInFlight = true;
+  const requestGeneration = generation;
+  try {
+    const args = selected ? {limit: 0, task_id: selected, include_detail: true} : {limit: 200};
+    const result = await call("codex_monitor", args);
+    if (disposed || requestGeneration !== generation) return;
+    const data = toolPayload(result);
+    missingSelected = !!selected && !data?.selected_task;
+    if (result?.isError || !setSnapshot(data, {detailOnly: !!args.include_detail})) {
+      throw result?.content?.[0]?.text ? new Error(result.content[0].text) : copyError("invalidResponse");
+    }
+    showNotice(null);
+  } catch (error) {
+    if (!disposed && requestGeneration === generation) showNotice(copyError("monitorFailed", error));
+  } finally {
+    refreshInFlight = false;
+    if (refreshQueued && !disposed) {
+      refreshQueued = false;
+      refresh();
+    } else {
+      schedule();
+    }
+  }
+}
+
+function node(tag, className, text) {
+  const element = document.createElement(tag);
+  if (className) element.className = className;
+  if (text !== undefined) element.textContent = text;
+  return element;
+}
+
+function renderQuota() {
+  const chip = byId("quota-chip");
+  const windows = Array.isArray(quota?.windows)
+    ? quota.windows.filter(window => Number.isFinite(window?.remaining_percent)) : [];
+  chip.hidden = windows.length === 0;
+  chip.disabled = refreshingQuota;
+  while (chip.childElementCount > windows.length) chip.lastElementChild.remove();
+  if (chip.hidden) return;
+
+  const tooltip = [quota.plan_type ? t("quotaPlan", {plan: quota.plan_type}) : t("quota")];
+  windows.forEach((window, index) => {
+    const remaining = Math.max(0, Math.min(100, window.remaining_percent));
+    const color = remaining >= 75 ? "green" : remaining >= 45 ? "blue" : remaining >= 20 ? "yellow" : "red";
+    let item = chip.children[index];
+    if (!item) {
+      item = node("span", "quota-window");
+      const meter = node("span", "quota-meter");
+      meter.append(node("span", "quota-fill"));
+      item.append(node("span", "quota-label"), node("span", "mono"), meter);
+      chip.append(item);
+    }
+    const [label, percentage, meter] = item.children;
+    item.className = `quota-window ${color}`;
+    label.textContent = window.label;
+    percentage.textContent = `${remaining}%`;
+    meter.firstElementChild.style.width = `${remaining}%`;
+
+    const reset = new Date(window.resets_at * 1000);
+    const resetText = Number.isFinite(window.resets_at) && Number.isFinite(reset.getTime())
+      ? t("quotaReset", {time: reset.toLocaleString(formatLocale())}) : "";
+    tooltip.push(t("quotaWindow", {label: window.label, remaining, used: window.used_percent}) + resetText);
+  });
+  const updated = new Date(quota.updated_at);
+  if (Number.isFinite(Date.parse(quota.updated_at))) tooltip.push(t("quotaUpdated", {time: updated.toLocaleString(formatLocale())}));
+  tooltip.push(t(refreshingQuota ? "quotaRefreshing" : "quotaRefresh"));
+  chip.title = tooltip.join("\n");
+  chip.setAttribute("aria-label", tooltip.join(locale === "zh" ? "。" : ". "));
+}
+
+async function refreshQuota() {
+  if (!quota || refreshingQuota || disposed) return;
+  if (preview) {
+    quota.updated_at = new Date().toISOString();
+    renderQuota();
+    return;
+  }
+
+  refreshingQuota = true;
+  renderQuota();
+  try {
+    const result = await call("codex_monitor", {limit: 0, refresh_quota: true});
+    if (disposed) return;
+    if (result?.isError) throw result.content?.[0]?.text ? new Error(result.content[0].text) : copyError("toolFailed");
+    quota = toolPayload(result)?.quota || null;
+  } catch (error) {
+    if (!disposed) showNotice(copyError("quotaFailed", error));
+  } finally {
+    refreshingQuota = false;
+    if (!disposed) renderQuota();
+  }
+}
+
+function sourceLabel(source) {
+  const keys = {runtime_rollout: "runtimeSource", config_toml: "configSource", request_override: "overrideSource",
+    requested: "overrideSource", user_config: "configSource", project_config: "configSource",
+    override: "overrideSource", config: "configSource", previous_round: "previousRoundSource",
+    castor_settings: "settingsSource"};
+  if (Object.hasOwn(keys, source)) return t(keys[source]);
+  return locale === "zh" ? t("unknown") : source || "unknown";
+}
+
+function fastMode(task) {
+  return Boolean(task.fast_mode) || ["fast", "priority"].includes(String(task.effective_service_tier || "").toLowerCase());
+}
+
+const feedbackVerdicts = ["accepted", "partial", "rework", "rejected", "abandoned"];
+const number = (value, digits = 0) => value == null ? "—" :
+  value.toLocaleString(formatLocale(), {maximumFractionDigits: digits});
+const percent = value => value == null ? "—" : `${number(value * 100, 1)}%`;
+const duration = value => value == null ? "—" : `${number(value, 2)}s`;
+
+function totalTokens(usage) {
+  return usage.total_tokens ?? (usage.input_tokens ?? 0) + (usage.output_tokens ?? 0);
+}
+
+const cap = value => String(value || "unknown").replace(/^./, c => c.toUpperCase());
+function statusText(status) {
+  const known = ["running", "starting", "completed", "failed", "cancelled", "interrupted", "unknown", "info", "idle"];
+  return known.includes(status) ? t(status) : locale === "zh" ? t("unknown") : cap(status);
+}
+function verdictText(verdict) {
+  return feedbackVerdicts.includes(verdict) ? t(verdict) : t("undecided");
+}
+function kindText(kind) {
+  return ["dispatch", "resume"].includes(kind) ? t(kind) : locale === "zh" ? t("unknown") : cap(kind);
+}
+function activityText(activity, status) {
+  const {kind, text = ""} = activity;
+  if (locale === "en") return text;
+  if (text === "Assistant report") return t("assistantReport");
+  if (text === "Task cancelled") return t("taskCancelled");
+  if (text === "Idle") return t("idle");
+  if (text === "launching") return t("launching");
+  if (text.toLowerCase() === status || text === cap(status)) return statusText(status);
+  const finished = text.match(/^(completed|failed|cancelled|interrupted) \((\d+(?:\.\d+)?s)\)$/);
+  if (finished) return `${statusText(finished[1])}（${finished[2]}）`;
+  if (kind === "thinking" && text === "reasoning...") return t("reasoningActivity");
+  if (kind === "file") {
+    const changed = text.match(/^changed (\d+) file\(s\): (.+)$/);
+    if (changed) return t("changedPaths", {n: changed[1], paths: changed[2]});
+    if (text.startsWith("editing ")) return t("editingPaths", {paths: text.slice(8)});
+  }
+  return text;
+}
+function streamTitle(item) {
+  if (locale === "en") return item.title;
+  const labels = {
+    message: "assistant", reasoning: "reasoning", error: "error", report: "finalReport", turn_status: "turnCompleted",
+  };
+  if (Object.hasOwn(labels, item.kind)) return t(labels[item.kind]);
+  if (item.kind === "round_start") {
+    const kind = item.title.split(" · ").at(-1).toLowerCase();
+    return t("roundStart", {n: item.round, kind: kindText(kind)});
+  }
+  if (item.kind === "file_change" && item.meta?.files) {
+    return t(item.status === "running" ? "editingFiles" : "changedFiles", {n: item.meta.files.length});
+  }
+  if (item.kind === "command" && item.title === "Command" && !item.meta?.command) return t("command");
+  if (item.kind === "tool" && item.title === "Tool call") return t("toolCall");
+  return item.title;
+}
+function streamBody(item) {
+  if (locale === "zh") {
+    if (item.kind === "error" && item.body === "Turn failed") return t("turnFailed");
+    if (item.kind === "message" && item.body === "Assistant report") return t("assistantReport");
+  }
+  return item.body;
+}
+function fileKindText(kind) {
+  const labels = {add: "fileAdd", update: "fileUpdate", delete: "fileDelete"};
+  return Object.hasOwn(labels, kind) ? t(labels[kind]) : kind;
+}
+const selectedTask = () => tasks.find(task => task.task_id === selected);
+const activityIcons = {command: "terminal", file: "file", file_change: "file", message: "message",
+  report: "sparkle", thinking: "sparkle", reasoning: "sparkle", error: "alert", search: "search", tool: "tool"};
+const paths = {
+  folder: "M3 6h6l2 2h10v11H3z",
+  maximize: "M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5",
+  star: "m12 3 2.8 5.8 6.4.9-4.6 4.5 1.1 6.3L12 17.5l-5.7 3 1.1-6.3-4.6-4.5 6.4-.9z",
+  "chevron-right": "m9 5 7 7-7 7", "arrow-left": "m11 5-7 7 7 7M4 12h16",
+  terminal: "M3 4h18v16H3zM6 8l4 4-4 4m7 0h4", file: "M5 3h9l5 5v13H5zM14 3v6h5",
+  message: "M3 4h18v13H9l-6 4zM7 8h10M7 12h7", search: "M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0zm-2 5 6 6",
+  tool: "m14 5 3 3 4-4a6 6 0 0 1-7 8l-8 8a2 2 0 0 1-3-3l8-8a6 6 0 0 1 6-7z",
+  sparkle: "m10 3 2 6 6 2-6 2-2 6-2-6-6-2 6-2zM19 2v5m-2.5-2.5h5",
+  check: "m4 12 5 5L20 6", "check-small": "m5 12 4 4L19 6",
+  alert: "m12 3 10 17H2zM12 9v4m0 3v.1", clock: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zm-9-5v5l3 2",
+  layers: "m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5", copy: "M8 8h12v13H8zM16 5V3H3v13h2",
+  stop: "M5 5h14v14H5z"
+};
+function icon(name, size = 15) {
+  const ns = document.querySelector(".mark").namespaceURI;
+  const svg = document.createElementNS(ns, "svg");
+  for (const [key, value] of Object.entries({viewBox: "0 0 24 24", width: size, height: size,
+    fill: name === "star-filled" ? "currentColor" : "none", stroke: "currentColor", "stroke-width": 1.75,
+    "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true"})) svg.setAttribute(key, value);
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", paths[name === "star-filled" ? "star" : name] || paths.layers);
+  svg.append(path);
+  return svg;
+}
+function button(label, action, cls = "") {
+  const b = node("button", cls, label);
+  b.type = "button";
+  b.addEventListener("click", action);
+  return b;
+}
+function pressed(b, yes) { b.setAttribute("aria-pressed", String(yes)); }
+function statusBadge(status) {
+  const pill = node("span", "status " + status);
+  pill.append(node("i", "dot " + status), statusText(status));
+  return pill;
+}
+function clockFor(task, base) {
+  const el = node("time", "mono");
+  el.dataset.clock = (base ?? task.elapsed ?? 0) - (task.receivedAt ?? performance.now()) / 1000;
+  return el;
+}
+function tick() {
+  for (const el of document.querySelectorAll("[data-clock]")) {
+    const s = Math.max(0, Math.floor(Number(el.dataset.clock) + performance.now() / 1000));
+    const digits = [Math.floor(s / 60) % 60, s % 60];
+    if (s >= 3600) digits.unshift(Math.floor(s / 3600));
+    el.textContent = digits.map(n => String(n).padStart(2, "0")).join(":");
+  }
+}
+function switchView(next, id = "") {
+  const previous = selected;
+  if (view === "tasks" && next === "detail") listScroll = window.scrollY;
+  view = next;
+  selected = id;
+  subView = "";
+  generation++;
+  clearConfirm();
+  detail = null;
+  missingSelected = false;
+  sectionKeys.clear();
+  detailView.replaceChildren();
+  byId("detail-heading").replaceChildren();
+  byId("sub-heading").replaceChildren();
+  byId("sub-body").replaceChildren();
+  detailView.scrollTop = 0;
+  detailState = {round: null, raw: false, filter: "All", opened: new Set()};
+  render();
+  if (next === "detail") {
+    byId("back")?.focus({preventScroll: true});
+  } else if (previous) {
+    window.scrollTo(0, listScroll);
+    const card = [...tasksView.querySelectorAll(".task-card")].find(el => el.dataset.task === previous && el.offsetWidth);
+    const group = [...tasksView.querySelectorAll(".project-group")].find(el =>
+      el.dataset.project === projectName(tasks.find(t => t.task_id === previous) || {}));
+    (card || group?.firstChild || byId("show-tasks")).focus({preventScroll: true});
+  }
+  refresh();
+}
+function cancelButton(task, compact) {
+  const b = button("", event => {
+    event.stopPropagation();
+    cancel(task);
+  }, "cancel");
+  if (compact) b.addEventListener("keydown", event => {
+    if (event.key === "Enter" || event.key === " ") event.stopPropagation();
+  });
+  b.dataset.focus = "cancel";
+  b.update = current => {
+    task = current;
+    const confirm = sameRound(task, confirmTask);
+    const label = t(confirm ? "confirmCancel" : compact ? "cancel" : "cancelTask");
+    if (b.textContent !== label) {
+      b.textContent = label;
+      b.setAttribute("aria-label", t(confirm ? "confirmCancelAria" : "cancelTask"));
+    }
+    b.classList.toggle("confirm", confirm);
+    b.disabled = cancelling === task.task_id;
+  };
+  b.update(task);
+  return b;
+}
+function syncCancel(container, task, compact) {
+  const control = container.querySelector(".cancel");
+  if (!live(task)) control?.remove();
+  else if (control) control.update(task);
+  else container.append(cancelButton(task, compact));
+}
+function clearConfirm() {
+  if (confirmTimer !== null) {
+    clearTimeout(confirmTimer);
+    confirmTimer = null;
+  }
+  confirmTask = null;
+}
+async function cancel(task) {
+  if (!sameRound(task, confirmTask)) {
+    clearConfirm();
+    confirmTask = task;
+    confirmTimer = setTimeout(() => { clearConfirm(); render(); }, CONFIRM_TIMEOUT_MS);
+    render();
+    return;
+  }
+  if (cancelling) return;
+  clearConfirm();
+  cancelling = task.task_id;
+  render();
+  try {
+    if (preview) {
+      const current = tasks.find(t => sameRound(t, task));
+      if (current && live(current)) {
+        current.elapsed_seconds = current.elapsed + (performance.now() - current.receivedAt) / 1000;
+        Object.assign(current, {status: "cancelled", alive: false, latest_activity: {kind: "status", text: "Task cancelled"},
+          total_duration_seconds: current.elapsed_seconds, finished_at: new Date().toISOString()});
+        count--;
+        analytics = demoAnalytics(tasks);
+      }
+    } else {
+      const result = await call("codex_cancel", {task_id: task.task_id});
+      if (result.isError || toolPayload(result)?.cancelled === false) {
+        const message = toolPayload(result)?.message;
+        if (message === I18N.en.noActiveProcess) throw copyError("noActiveProcess");
+        throw message ? new Error(message) : copyError("cancellationFailed");
+      }
+    }
+    generation++;
+    await refresh();
+  } catch (error) { showNotice(error); }
+  finally { cancelling = null; render(); }
+}
+
+function feedbackForm(task, full = false) {
+  const id = task.task_id;
+  let feedback = task.feedback || {};
+  const draft = feedbackDrafts.get(id) || feedback;
+  let rating = draft.rating;
+  const form = node("form", "feedback-form");
+  form.addEventListener("click", event => event.stopPropagation());
+  if (!full) form.addEventListener("keydown", event => {
+    if (event.key === "Escape" && confirmTask) { clearConfirm(); render(); }
+    event.stopPropagation();
+  });
+  const top = node("div", "feedback-row");
+  const stars = node("div", "stars");
+  stars.setAttribute("role", "group");
+  const label = node("span", "muted");
+  const verdict = node("select");
+  for (const v of ["", ...feedbackVerdicts]) verdict.add(new Option("", v));
+  verdict.value = draft.verdict || "";
+  if (feedback.verdict) verdict.options[0].disabled = true;
+  top.append(stars);
+  if (full) top.append(label);
+  top.append(verdict);
+  const bottom = node("div", "feedback-row");
+  const notes = node("input");
+  notes.value = draft.notes || "";
+  const save = node("button", "save");
+  save.type = "submit";
+  const status = node("span", "muted");
+  status.setAttribute("role", "status");
+  function edit() {
+    feedbackMessages.delete(id);
+    feedbackDrafts.set(id, {rating, verdict: verdict.value, notes: notes.value});
+    update();
+  }
+  function update(current = task) {
+    task = current;
+    feedback = task.feedback || {};
+    const values = feedbackDrafts.get(id) || feedback;
+    rating = values.rating;
+    if (verdict.value !== (values.verdict || "")) verdict.value = values.verdict || "";
+    if (notes.value !== (values.notes || "")) notes.value = values.notes || "";
+    verdict.options[0].disabled = !!feedback.verdict;
+    const msg = feedbackMessages.get(id);
+    const busy = savingFeedback.has(id);
+    save.disabled = busy;
+    save.className = "save " + (msg?.error ? "error" : msg ? "saved" : "");
+    save.textContent = t(busy ? "saving" : msg?.error ? "retry" : msg ? "saved" : "save");
+    if (msg && !msg.error && !busy) save.prepend(icon("check-small", 12));
+    const message = msg?.error ? errorText(msg.error) : msg ? t("feedbackSaved") : "";
+    save.title = message || t("saveFeedback");
+    status.textContent = busy ? t("saving") : message;
+    label.textContent = rating ? t("score", {n: rating}) : t("unrated");
+    for (const star of stars.children) {
+      const value = Number(star.dataset.rating);
+      star.classList.toggle("filled", value <= rating);
+      pressed(star, value === rating);
+      star.replaceChildren(icon(value <= rating ? "star-filled" : "star", 17));
+    }
+  }
+  for (let n = 1; n <= 5; n++) {
+    const star = button("", () => { rating = n; edit(); }, "star");
+    star.dataset.rating = n;
+    stars.append(star);
+  }
+  notes.addEventListener("input", edit);
+  verdict.addEventListener("change", edit);
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (savingFeedback.has(id)) return;
+    const sent = {rating, verdict: verdict.value, notes: notes.value};
+    feedbackDrafts.set(id, sent);
+    const args = {task_id: id, notes: sent.notes};
+    if (rating) args.rating = rating;
+    if (sent.verdict) args.verdict = sent.verdict;
+    savingFeedback.add(id);
+    update();
+    try {
+      let saved = {...feedback, ...sent};
+      if (!preview) {
+        const result = await call("codex_feedback", args);
+        saved = toolPayload(result)?.feedback;
+        if (result.isError || !saved) {
+          const message = toolPayload(result)?.error;
+          throw message ? new Error(message) : copyError("saveFailed");
+        }
+      }
+      tasks = tasks.map(t => t.task_id === id ? {...t, feedback: saved} : t);
+      if (feedbackDrafts.get(id) === sent) {
+        feedbackDrafts.delete(id);
+        const message = {};
+        feedbackMessages.set(id, message);
+        setTimeout(() => {
+          if (feedbackMessages.get(id) === message) { feedbackMessages.delete(id); render(); }
+        }, 3000);
+      }
+      if (preview) analytics = demoAnalytics(tasks);
+      generation++;
+      if (!preview) refresh();
+    } catch (error) { feedbackMessages.set(id, {error}); }
+    finally { savingFeedback.delete(id); update(); render(); }
+  });
+  bottom.append(notes, save);
+  form.append(top, bottom);
+  if (full) form.append(status);
+  form.update = update;
+  form.applyCopy = current => {
+    form.setAttribute("aria-label", t("evaluationFor", {name: current.task_title || id}));
+    stars.setAttribute("aria-label", t("rating"));
+    verdict.setAttribute("aria-label", t("verdict"));
+    for (const option of verdict.options) option.text = verdictText(option.value);
+    notes.placeholder = t(full ? "evaluationNotes" : "quickNote");
+    notes.setAttribute("aria-label", t("feedbackNote"));
+    for (const star of stars.children) star.setAttribute("aria-label", t("stars", {n: star.dataset.rating}));
+  };
+  form.applyCopy(task);
+  update();
+  return form;
+}
+function projectName(task) {
+  const workspace = task.requested_workdir || task.worktree?.repo_root || task.workdir || task.effective_workdir;
+  return task.project || workspace?.split(/[\\/]/).filter(Boolean).pop() || "";
+}
+function taskTokens(task) {
+  const previous = task.total_usage;
+  const current = live(task) || !previous ? task.round_usage || task.usage : null;
+  if (!previous && !current) return null;
+  return (previous ? totalTokens(previous) : 0) + (current ? totalTokens(current) : 0);
+}
+function cardSeconds(task) {
+  if (live(task)) return (task.total_duration_seconds ?? 0) + task.elapsed;
+  return task.total_duration_seconds ?? task.elapsed_seconds;
+}
+function cardMetadata(task) {
+  const strip = node("div", "card-meta");
+  function metric(symbol, label, value, cls) {
+    const part = node("span", cls);
+    part.title = label;
+    part.append(icon(symbol, 12), value);
+    strip.append(part);
+  }
+  const project = projectName(task) || t("unassigned");
+  const tokens = taskTokens(task);
+  metric("folder", project, node("span", "", project), "project-meta");
+  metric("layers", t("totalTokens"), tokens == null ? "—" : number(tokens) + " tok");
+  const seconds = cardSeconds(task);
+  metric("clock", t(live(task) ? "elapsed" : "duration"), live(task) ? clockFor(task, seconds) : readableDuration(seconds));
+  return strip;
+}
+function cardModel(task, row = node("div", "card-model")) {
+  const control = row.querySelector(".cancel");
+  while (row.firstElementChild !== control) row.firstElementChild.remove();
+  const model = task.effective_model || task.model;
+  const effort = task.effective_reasoning_effort || task.reasoning_effort;
+  if (model) {
+    const pill = node("span", "pill mono model-pill", model);
+    pill.title = t("modelTooltip", {model});
+    row.insertBefore(pill, control);
+  }
+  if (effort) {
+    const pill = node("span", "pill", effort);
+    pill.title = t("effortTooltip", {effort});
+    row.insertBefore(pill, control);
+  }
+  if (!model && !effort) row.insertBefore(node("span", "muted", t("modelEmpty")), control);
+  if (fastMode(task)) row.insertBefore(node("span", "pill fast-pill", t("fast")), control);
+  return row;
+}
+function taskCard(task, card) {
+  const id = task.task_id;
+  if (!card) {
+    card = node("article", "task-card");
+    card.dataset.task = id;
+    card.tabIndex = 0;
+    card.addEventListener("click", () => switchView("detail", id));
+    card.addEventListener("keydown", event => {
+      if (event.target === card && ["Enter", " "].includes(event.key)) {
+        event.preventDefault(); switchView("detail", id);
+      }
+    });
+    card.append(feedbackForm(task));
+  }
+  card.setAttribute("aria-label", t("openSession", {name: task.task_title || id}));
+  card.querySelector("form").applyCopy(task);
+  const header = node("div", "title-row");
+  const name = node("h3", "", task.task_title || id);
+  header.title = (task.task_title || id) + " · " + id;
+  header.append(node("i", "dot " + task.status), name);
+  if (task.round > 1) header.append(node("span", "pill", "r" + task.round));
+  const arrow = icon("chevron-right", 15);
+  arrow.classList.add("chevron");
+  header.append(arrow);
+  const activity = task.latest_activity || {kind: "status", text: cap(task.status)};
+  const text = activityText(activity, task.status);
+  const strip = node("div", "activity");
+  const chip = live(task) ? t("live") : statusText(task.status);
+  strip.title = text;
+  strip.append(icon(activityIcons[activity.kind] || "clock", 13), node("span", "activity-text", text),
+    node("span", "pill " + task.status, chip));
+  const metadata = cardMetadata(task);
+  const prompt = node("p", "preview-text", task.prompt_preview || task.task_summary || t("noPrompt"));
+  const [oldHeader, oldMetadata, model, oldPrompt, oldStrip] = card.children;
+  if (model) {
+    oldHeader.replaceWith(header);
+    oldMetadata.replaceWith(metadata);
+    cardModel(task, model);
+    oldPrompt.replaceWith(prompt);
+    oldStrip.replaceWith(strip);
+  } else {
+    card.prepend(header, metadata, cardModel(task), prompt, strip);
+  }
+  return card;
+}
+function groupTitle(name, count) {
+  const heading = node("div", "row");
+  heading.append(node("h2", "", name), node("span", "pill", String(count)));
+  return heading;
+}
+function renderCards(grid, members) {
+  const cards = new Map([...grid.children].map(card => [card.dataset.task, card]));
+  members.forEach((task, index) => {
+    let card = cards.get(task.task_id);
+    cards.delete(task.task_id);
+    const key = JSON.stringify([task.task_title, task.prompt_preview, task.task_summary, task.status,
+      task.round, task.latest_activity, projectName(task), task.effective_model || task.model,
+      task.effective_reasoning_effort || task.reasoning_effort, fastMode(task),
+      taskTokens(task), !live(task) && cardSeconds(task)]);
+    if (!card || card.renderKey !== key) {
+      card = taskCard(task, card);
+      card.renderKey = key;
+    }
+    card.querySelector("form").update(task);
+    syncCancel(card.querySelector(".card-model"), task, true);
+    const clock = card.querySelector("[data-clock]");
+    if (clock) clock.dataset.clock = cardSeconds(task) - task.receivedAt / 1000;
+    if (grid.children[index] !== card) grid.insertBefore(card, grid.children[index] || null);
+  });
+  for (const card of cards.values()) card.remove();
+}
+const projectFormats = Object.fromEntries(["zh-CN", "en-US"].map(tag => [tag, {
+  compactNumber: new Intl.NumberFormat(tag, {notation: "compact", maximumFractionDigits: 1}),
+  projectDate: new Intl.DateTimeFormat(tag, {month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"}),
+}]));
+const lastFinished = task => Date.parse(task.last_round_finished_at || task.finished_at) || 0;
+const taskStarted = task => Date.parse(task.round_started_at || task.created_at) || 0;
+const compareActiveTasks = (a, b) =>
+  (taskStarted(b) - taskStarted(a)) || String(b.task_id || "").localeCompare(String(a.task_id || ""));
+const compareProjectTasks = (a, b) =>
+  (lastFinished(b) - lastFinished(a)) || compareActiveTasks(a, b);
+function projectGroup(name) {
+  const section = node("section", "project-group");
+  section.dataset.project = name;
+  const toggle = button("", () => {
+    if (expandedProjects.has(name)) expandedProjects.delete(name);
+    else expandedProjects.add(name);
+    render();
+  }, "project-toggle");
+  const arrow = icon("chevron-right", 14);
+  arrow.classList.add("project-chevron");
+  toggle.append(arrow, icon("folder", 16), node("span", "project-name", name || t("unassigned")),
+    node("span", "pill"), node("span", "project-info"));
+  section.append(toggle, node("div", "card-grid"));
+  return section;
+}
+function renderTasks() {
+  const {compactNumber, projectDate} = projectFormats[formatLocale()];
+  const showActive = filter === "all" || filter === "active-only";
+  const active = showActive ? tasks.filter(live).sort(compareActiveTasks) : [];
+  const activeSection = byId("live-section");
+  activeSection.hidden = !active.length;
+  activeSection.firstChild.replaceChildren(groupTitle(t("active"), active.length));
+  renderCards(activeSection.lastChild, active);
+
+  const projectSection = byId("project-section");
+  const groups = new Map();
+  if (filter !== "active-only") {
+    const projectTasks = tasks.filter(task => {
+      if (filter === "rated") return isRated(task);
+      if (filter === "unrated") return !isRated(task);
+      return !live(task);
+    }).sort(compareProjectTasks);
+    for (const task of projectTasks) {
+      const name = projectName(task);
+      if (!groups.has(name)) groups.set(name, []);
+      groups.get(name).push(task);
+    }
+    const container = byId("projects");
+    const previous = new Map([...container.children].map(el => [el.dataset.project, el]));
+    let index = 0;
+    for (const [name, members] of groups) {
+      const section = previous.get(name) || projectGroup(name);
+      previous.delete(name);
+      const toggle = section.firstChild;
+      const open = expandedProjects.has(name);
+      toggle.title = name || t("unassigned");
+      toggle.querySelector(".project-name").textContent = toggle.title;
+      toggle.setAttribute("aria-expanded", String(open));
+      toggle.querySelector(".pill").textContent = members.length;
+      const known = members.map(taskTokens).filter(n => n != null);
+      const tokens = known.length ? compactNumber.format(known.reduce((a,b) => a + b, 0)) + " tok" : "— tok";
+      const latest = lastFinished(members[0]);
+      toggle.lastChild.textContent = latest > 0 ? tokens + " · " + projectDate.format(latest) : tokens;
+      const grid = section.lastChild;
+      grid.hidden = !open;
+      if (open) renderCards(grid, members);
+      if (container.children[index] !== section) container.insertBefore(section, container.children[index] || null);
+      index++;
+    }
+    for (const section of previous.values()) section.remove();
+  }
+  projectSection.hidden = !groups.size;
+  const empty = byId("task-empty");
+  empty.hidden = !activeSection.hidden || !projectSection.hidden;
+  if (!empty.hidden) empty.textContent = t(!receivedResult ? "connecting" :
+    filter === "active-only" ? "noActive" :
+    filter === "rated" ? "noRated" :
+    filter === "unrated" ? "noUnrated" : "noSessions");
+}
+// Markdown stays text throughout. Only these block and inline elements are constructed.
+function inline(parent, text) {
+  const formatting = /`([^`\n]+)`|\*\*([^*\n]+)\*\*|\[([^\]\n]+)\]\((?:[^()\n]|\([^()\n]*\))*\)/g;
+  let offset = 0;
+  for (const match of text.matchAll(formatting)) {
+    parent.append(text.slice(offset, match.index));
+    const [, code, bold, label] = match;
+    if (code) parent.append(node("code", "", code));
+    else {
+      const element = node(bold ? "strong" : "span");
+      inline(element, bold || label);
+      parent.append(element);
+    }
+    offset = match.index + match[0].length;
+  }
+  parent.append(text.slice(offset));
+}
+function markdown(text) {
+  const root = node("div", "prose");
+  let list, paragraph, code, fence;
+  for (const line of String(text || "").split(/\r?\n/)) {
+    const marker = line.match(/^\s*(`{3,}|~{3,})/);
+    if (code) {
+      if (marker && marker[1].startsWith(fence)) code = null;
+      else code.append(line + "\n");
+      continue;
+    }
+    const heading = line.match(/^(#{1,6})\s+(.+)/);
+    const bullet = line.match(/^\s*([-*+]|\d+\.)\s+(.+)/);
+    if (!bullet) list = null;
+    if (marker) {
+      code = node("code"); fence = marker[1];
+      const pre = node("pre", "output"); pre.append(code); root.append(pre);
+    } else if (!line.trim()) {
+      paragraph = null;
+    } else if (/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line)) root.append(node("hr"));
+    else if (heading) {
+      const h = node("h" + Math.min(6, heading[1].length + 2));
+      inline(h, heading[2]); root.append(h);
+    } else if (bullet) {
+      const tag = /^\d/.test(bullet[1]) ? "ol" : "ul";
+      if (list?.localName !== tag) {
+        list = node(tag);
+        if (tag === "ol") list.start = parseInt(bullet[1], 10);
+        root.append(list);
+      }
+      const li = node("li"); inline(li, bullet[2]); list.append(li);
+    } else if (/^\s*>/.test(line)) {
+      const quote = node("blockquote"); inline(quote, line.replace(/^\s*>\s?/, "")); root.append(quote);
+    } else {
+      if (!paragraph) { paragraph = node("p"); root.append(paragraph); }
+      else paragraph.append(" ");
+      inline(paragraph, line);
+      continue;
+    }
+    paragraph = null;
+  }
+  return root;
+}
+function panel(name) {
+  const section = node("section", "panel");
+  const head = node("div", "section-head");
+  head.append(node("h2", "", name));
+  section.append(head);
+  return section;
+}
+function localTime(value) {
+  const t = new Date(value);
+  return value && Number.isFinite(t.valueOf()) ? t.toLocaleString(formatLocale()) : "—";
+}
+function readableDuration(s) {
+  if (s == null) return "—";
+  const seconds = Math.floor(s % 60);
+  const minutes = Math.floor(s / 60) % 60;
+  const hours = Math.floor(s / 3600);
+  return [hours ? hours + "h" : "", minutes || hours ? minutes + "m" : "", seconds + "s"].filter(Boolean).join(" ");
+}
+function dataTable(labels, rows) {
+  const wrap = node("div", "table-scroll");
+  const table = node("table");
+  const head = table.createTHead().insertRow();
+  labels.forEach(label => { const th = node("th", "", label); th.scope = "col"; head.append(th); });
+  const body = table.createTBody();
+  for (const values of rows) {
+    const row = body.insertRow();
+    values.forEach(v => row.append(node("td", "", v ?? "—")));
+  }
+  wrap.append(table);
+  return wrap;
+}
+function detailHeader(task) {
+  const header = node("header", "detail-bar");
+  const back = button(t("back"), () => switchView("tasks"), "icon-button");
+  back.dataset.focus = "back";
+  back.id = "back"; back.prepend(icon("arrow-left", 14));
+  header.append(back);
+  if (!task) {
+    header.append(node("p", "muted", missingSelected ? t("sessionMissing", {id: selected}) : t("loadingSession")));
+    return header;
+  }
+  const name = node("div", "detail-name");
+  const sub = node("div", "row");
+  sub.append(node("code", "muted", task.task_id), statusBadge(task.status));
+  name.append(node("h2", "", task.task_title || task.task_id), sub);
+  header.append(name);
+  if (live(task)) header.append(cancelButton(task, false));
+  return header;
+}
+function configuration(c) {
+  const section = panel(t("config"));
+  const table = node("dl", "config");
+  function pair(label, value, cls) {
+    const dd = node("dd", cls);
+    dd.append(value || "—");
+    table.append(node("dt", "", label), dd);
+  }
+  function sourced(field) {
+    const row = node("div", "chips");
+    const value = c["effective_" + field] || c[field];
+    row.append(value || "—");
+    if (c[field + "_source"]) row.append(node("span", "pill", sourceLabel(c[field + "_source"])));
+    return row;
+  }
+  pair(t("taskId"), c.task_id, "mono"); pair(t("sessionId"), c.session_id, "mono");
+  pair(t("model"), sourced("model")); pair(t("reasoningEffort"), sourced("reasoning_effort"));
+  if (c.effective_service_tier || c.fast_mode != null) {
+    const effective = String(c.effective_service_tier || "default");
+    const tier = fastMode(c) ? t("fast") : effective.toLowerCase() === "default" ? t("defaultTier") : cap(effective);
+    const source = c.service_tier_source;
+    pair(t("serviceTier"), source && (fastMode(c) || effective.toLowerCase() !== "default") ? `${tier} (${sourceLabel(source)})` : tier);
+  }
+  const workspace = node("div");
+  const dir = c.effective_workdir || c.requested_workdir || c.workdir || "";
+  workspace.append(c.project || dir.split(/[\\/]/).filter(Boolean).pop() || "—", node("div", "muted mono", dir));
+  if (c.requested_workdir && c.requested_workdir !== dir) workspace.append(node("div", "muted", t("requested", {dir: c.requested_workdir})));
+  pair(t("workspace"), workspace);
+  const branch = node("div", "chips");
+  if (c.worktree_enabled || c.worktree?.enabled || c.worktree_branch) {
+    branch.append(node("span", "pill mono", c.worktree_branch || t("worktree")));
+    if (c.worktree_base_commit) branch.append(node("code", "muted", c.worktree_base_commit));
+  } else branch.append(t("directWorkspace"));
+  pair(t("worktree"), branch);
+  const n = c.round_count || c.round || 1;
+  pair(t("rounds"), n === 1 ? t("singleRound") : t(n === 2 ? "roundCountSingleRework" : "roundCount", {n, r: n - 1}));
+  const times = node("div", "muted");
+  for (const [label, key] of [["created", "created_at"], ["started", "round_started_at"], ["updated", "updated_at"], ["finished", "finished_at"]]) {
+    if (c[key]) { const row = node("div", "", t(label) + " "); row.append(node("time", "", localTime(c[key]))); times.append(row); }
+  }
+  pair(t("schedule"), times);
+  section.append(table);
+  return section;
+}
+function runtimePanel(task, rt) {
+  const section = panel(t("runtime"));
+  const metrics = node("div", "metrics");
+  function tile(label, value, sub) {
+    const box = node("dl", "metric");
+    const dd = node("dd", "metric-value");
+    dd.append(value);
+    box.append(node("dt", "", label), dd, node("dd", "muted", sub));
+    metrics.append(box);
+  }
+  const usage = (rt === task && !live(task) ? task.total_usage || task.usage : rt.usage) || {};
+  tile(t("status"), statusBadge(rt.status), rt.exit_code != null ? t("exit", {code: rt.exit_code}) : "—");
+  const seconds = rt.total_duration_seconds ?? rt.elapsed_seconds;
+  tile(t("duration"), live(task) ? clockFor(task, seconds) : readableDuration(seconds),
+    live(task) ? t("liveElapsed") : duration(seconds));
+  const cached = usage.input_tokens && usage.cached_input_tokens ? t("cached", {pct: percent(usage.cached_input_tokens / usage.input_tokens)}) : "";
+  tile(t("totalTokens"), number(usage.total_tokens ?? (Object.keys(usage).length ? totalTokens(usage) : null)), cached);
+  tile(t("activity"), number(rt.event_count), t("eventsRound", {n: task.round || 1}));
+  const tokens = node("dl", "breakdown");
+  for (const [key, label] of [["input_tokens", "input"], ["cached_input_tokens", "cachedInput"],
+    ["output_tokens", "output"], ["reasoning_output_tokens", "reasoningOutput"]]) {
+    const item = node("div"); item.append(node("dt", "", t(label)), node("dd", "", number(usage[key]))); tokens.append(item);
+  }
+  section.append(metrics, tokens);
+  if (live(task)) {
+    const banner = node("div", "row banner");
+    banner.append(node("i", "dot running"), rt.latest_activity ? activityText(rt.latest_activity, task.status) : t("running"));
+    section.append(banner);
+  }
+  if (rt.rounds?.length > 1) section.append(dataTable(["roundColumn", "kind", "model", "effort", "duration", "tokens", "status"].map(key => t(key)),
+    rt.rounds.map(r => [r.round, kindText(r.kind), r.model, r.reasoning_effort, duration(r.duration_seconds), number(r.usage?.total_tokens), statusText(r.status)])));
+  return section;
+}
+function loading(section, label) {
+  const skeleton = node("div", "skeleton");
+  skeleton.setAttribute("role", "status"); skeleton.setAttribute("aria-label", t(label));
+  section.append(skeleton);
+  return section;
+}
+function choiceGroup(labelKey, values, current, choose) {
+  const group = node("div", "group small-group");
+  group.setAttribute("role", "group"); group.setAttribute("aria-label", t(labelKey));
+  for (const [key, text] of values) {
+    const b = button(text, () => choose(key));
+    pressed(b, key === current); b.dataset.focus = labelKey + key;
+    group.append(b);
+  }
+  return group;
+}
+function setOption(key, value) {
+  detailState[key] = value;
+  renderDetail(selectedTask());
+}
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); }
+  catch {
+    const active = document.activeElement;
+    const input = node("textarea");
+    input.style.position = "fixed"; input.style.opacity = "0"; input.value = text;
+    document.body.append(input); input.select();
+    const ok = document.execCommand("copy"); input.remove(); active?.focus({preventScroll: true});
+    if (!ok) throw copyError("copyUnavailable");
+  }
+}
+function currentPrompt() {
+  const prompts = detail?.prompts || [];
+  return prompts.find(p => p.round === detailState.round) || prompts[0];
+}
+function fullViewButton(kind) {
+  const b = button(t("fullView"), () => setSubView(kind), "icon-button");
+  b.prepend(icon("maximize", 13));
+  b.id = "expand-" + kind;
+  b.dataset.focus = b.id;
+  b.setAttribute("aria-label", t(kind === "prompt" ? "fullPrompt" : "fullStream"));
+  b.setAttribute("aria-haspopup", "dialog");
+  return b;
+}
+function promptControls() {
+  const controls = node("div", "reading-controls");
+  const current = currentPrompt();
+  if (!current) return controls;
+  const modes = choiceGroup("promptFormat", [[false, t("formatted")], [true, t("raw")]], detailState.raw, v => setOption("raw", v));
+  const copy = button(t("copy"), async () => {
+    try {
+      await copyText(current.text); copy.textContent = t("copied"); copy.prepend(icon("check-small", 13));
+      setTimeout(() => { copy.textContent = t("copy"); copy.prepend(icon("copy", 13)); }, 1800);
+    } catch (e) { showNotice(e); }
+  }, "icon-button");
+  copy.dataset.focus = "copy";
+  copy.prepend(icon("copy", 13)); controls.append(modes, copy);
+  return controls;
+}
+function appendRoundTabs(parent) {
+  const prompts = detail?.prompts;
+  if (prompts?.length > 1) {
+    const tabs = choiceGroup("promptRound", prompts.map(p => [p.round, t("roundFile", {n: p.round, file: p.filename})]),
+      currentPrompt().round, v => setOption("round", v));
+    tabs.classList.add("prompt-tabs"); parent.append(tabs);
+  }
+}
+function promptContent(full = false) {
+  const surface = node("div", full ? "full-prompt" : "prompt-surface");
+  if (!full) surface.tabIndex = 0;
+  if (!detail) return loading(surface, "loadingPrompt");
+  const current = currentPrompt();
+  if (!current) { surface.append(node("p", "muted", t("noPrompt"))); return surface; }
+  surface.append(detailState.raw ? node("pre", "", current.text) : markdown(current.text));
+  if (current.truncated) surface.append(node("p", "muted", current.filename ? t("promptExcerpt", {file: current.filename}) : t("promptSummary")));
+  return surface;
+}
+function promptPanel() {
+  const section = panel(t("prompt"));
+  const controls = promptControls();
+  controls.append(fullViewButton("prompt"));
+  section.firstChild.append(controls);
+  appendRoundTabs(section);
+  section.append(promptContent());
+  return section;
+}
+function streamRow(item, key) {
+  const textTitle = streamTitle(item);
+  const meta = item.meta || {};
+  if (["round_start", "turn_status"].includes(item.kind)) {
+    const text = textTitle + (meta.usage ? " · " + number(meta.usage.total_tokens) + " tokens" : "");
+    return node("div", "milestone", text);
+  }
+  const collapsible = ["command", "reasoning"].includes(item.kind);
+  const row = node(collapsible ? "details" : "article", "event " + (["report", "error"].includes(item.kind) ? item.kind : ""));
+  const heading = node("div", "stream-heading");
+  let symbol = activityIcons[item.kind] || "layers";
+  if (item.kind === "command" && item.status === "completed") symbol = "check";
+  if (item.kind === "command" && item.status === "failed") symbol = "alert";
+  const glyph = icon(symbol, 14);
+  glyph.classList.add("stream-icon", item.kind);
+  if (item.kind === "command") glyph.classList.add("command-" + item.status);
+  const title = node("strong", item.kind === "command" ? "mono command-title" : "", textTitle);
+  if (item.kind === "command") title.title = textTitle;
+  heading.append(glyph, title);
+  if (item.kind === "report") heading.append(statusBadge(meta.status));
+  if (item.kind === "command" && item.status === "running") heading.prepend(node("i", "dot running"));
+  if (item.ts) heading.append(node("time", "", localTime(item.ts)));
+  if (item.kind === "command" && item.status === "failed")
+    heading.append(node("span", "pill failed exit-code", "rc=" + (meta.exit_code ?? "—")));
+  if (collapsible) {
+    const summary = node("summary"); summary.append(heading); row.append(summary);
+    summary.dataset.focus = key;
+    rememberOpen(row, key);
+  } else row.append(heading);
+  if (item.kind === "command") {
+    row.append(node("pre", "output", meta.command || textTitle));
+    if (item.body) row.append(node("pre", "output", item.body));
+    if (meta.output_truncated) row.append(node("small", "muted", t("outputTruncated")));
+  } else if (item.kind === "file_change") {
+    const chips = node("div", "chips");
+    for (const f of meta.files || []) chips.append(node("code", "pill", fileKindText(f.kind) + " · " + f.path));
+    row.append(chips);
+  } else if (item.kind === "report") {
+    row.append(markdown(meta.summary || item.body));
+    const files = node("div", "chips");
+    for (const f of meta.files_changed || []) files.append(node("code", "pill", f));
+    if (files.childElementCount) row.append(files);
+    if (meta.tests_summary) {
+      const tests = node("div", "report-field");
+      tests.append(node("h3", "", t("tests")), markdown(meta.tests_summary));
+      row.append(tests);
+    }
+    if (meta.commands_run?.length) {
+      const commands = node("details"); commands.append(node("summary", "", t("commandsRun")));
+      for (const cmd of meta.commands_run) commands.append(node("pre", "output", cmd));
+      rememberOpen(commands, key + "-report"); row.append(commands);
+    }
+    if (meta.open_issues?.length) {
+      row.append(node("strong", "", t("openIssues")));
+      const list = node("ul");
+      for (const issue of meta.open_issues) {
+        const entry = node("li");
+        inline(entry, issue);
+        list.append(entry);
+      }
+      row.append(list);
+    }
+  } else if (item.body) row.append(markdown(streamBody(item)));
+  if (meta.truncated) row.append(node("small", "muted", t("messageTruncated")));
+  return row;
+}
+function rememberOpen(el, key) {
+  el.dataset.openKey = key;
+  el.open = detailState.opened.has(key);
+}
+function streamControls() {
+  const choices = ["All", "Messages", "Commands", "Files"];
+  return choiceGroup("streamFilter", choices.map(v => [v, t(v.toLowerCase())]), detailState.filter, v => setOption("filter", v));
+}
+function streamPanel() {
+  const section = panel(t("messageStream"));
+  const controls = node("div", "reading-controls");
+  controls.append(streamControls(), fullViewButton("stream"));
+  if (detail) section.firstChild.replaceChildren(groupTitle(t("messageStream"), detail.total_stream_items));
+  section.firstChild.append(controls);
+  section.append(streamContent());
+  return section;
+}
+function streamContent(full = false) {
+  const data = detail;
+  const section = node("div", full ? "full-stream" : "stream-viewport");
+  if (!full) section.tabIndex = 0;
+  if (!data) return loading(section, "loadingMessages");
+  if (data.summary_only) section.append(node("p", "muted history-hint",
+    t("recentOnly")));
+  if (data.messages_truncated) section.append(node("p", "muted",
+    t("streamCount", {shown: data.messages.length, total: data.total_stream_items})));
+  const stream = node("div", "stream");
+  const kinds = {Messages: ["message", "report", "error"], Commands: ["command"], Files: ["file_change"]};
+  const offset = data.total_stream_items - data.messages.length;
+  data.messages.forEach((item, i) => {
+    if (detailState.filter === "All" || kinds[detailState.filter]?.includes(item.kind)) {
+      const key = item.stream_id ?? item.round + "-" + (offset + i);
+      const row = streamRow(item, key);
+      row.dataset.streamKey = key;
+      stream.append(row);
+    }
+  });
+  if (!stream.childElementCount) stream.append(node("p", "muted", t("noStream")));
+  section.append(stream);
+  if (data.stderr_tail) {
+    const stderr = node("details", "event");
+    stderr.append(node("summary", "", t("stderr")), node("pre", "output", data.stderr_tail));
+    rememberOpen(stderr, "stderr"); section.append(stderr);
+  }
+  return section;
+}
+function evaluation(task) {
+  const section = panel(t("evaluation"));
+  section.append(feedbackForm(task, true), node("div", "replies"));
+  return section;
+}
+function updateReplies(container, replies) {
+  const key = JSON.stringify(replies);
+  if (container.renderKey === key) return;
+  container.renderKey = key;
+  container.replaceChildren();
+  if (replies.length) container.append(node("h3", "", t("firstReplies")));
+  for (const reply of replies) {
+    const row = node("div", "reply");
+    row.append(node("span", "pill", t("round", {n: reply.round})), node("blockquote", "", reply.prompt));
+    container.append(row);
+  }
+}
+// Keep unchanged sections mounted so polling preserves selections, scroll positions and in-progress edits.
+function captureDisclosures(container) {
+  for (const el of container.querySelectorAll("[data-open-key]")) {
+    if (el.open) detailState.opened.add(el.dataset.openKey);
+    else detailState.opened.delete(el.dataset.openKey);
+  }
+}
+function detailSection(id, dependencies, build, parent = detailView) {
+  const key = JSON.stringify(dependencies);
+  const old = byId(id);
+  if (old && sectionKeys.get(id) === key) return old;
+  const focusKey = old?.contains(document.activeElement) ? document.activeElement.dataset.focus : null;
+  const scrollable = ".prompt-surface, .stream-viewport";
+  const viewport = parent.id === "sub-body" ? parent : old?.querySelector(scrollable);
+  const scrollTop = viewport?.scrollTop;
+  // Anchor the first visible stream item when earlier items change or age out.
+  const top = viewport?.getBoundingClientRect().top;
+  const anchor = scrollTop && Array.from(old?.querySelectorAll("[data-stream-key]") || [])
+    .find(row => row.getBoundingClientRect().bottom > top);
+  const anchorTop = anchor ? anchor.getBoundingClientRect().top - top : 0;
+  const el = build(); el.id = id;
+  if (old) old.replaceWith(el); else parent.append(el);
+  sectionKeys.set(id, key);
+  if (scrollTop) {
+    const scroller = parent.id === "sub-body" ? parent : el.querySelector(scrollable);
+    if (scroller) {
+      scroller.scrollTop = scrollTop;
+      const row = anchor && Array.from(el.querySelectorAll("[data-stream-key]"))
+        .find(entry => entry.dataset.streamKey === anchor.dataset.streamKey);
+      if (row) scroller.scrollTop += row.getBoundingClientRect().top - scroller.getBoundingClientRect().top - anchorTop;
+    }
+  }
+  if (focusKey) [...el.querySelectorAll("[data-focus]")].find(n => n.dataset.focus === focusKey)?.focus({preventScroll: true});
+  return el;
+}
+function subHeader(task) {
+  const header = node("header");
+  const bar = node("div", "detail-bar");
+  const back = button(t("back"), () => setSubView(""), "icon-button");
+  back.id = "back-sub"; back.dataset.focus = "back-sub"; back.prepend(icon("arrow-left", 14));
+  const name = node("div", "detail-name");
+  const line = node("div", "row");
+  const title = node("h2", "", t(subView === "prompt" ? "prompt" : "messageStream"));
+  title.id = "sub-title";
+  line.append(title);
+  if (subView === "stream" && detail) line.append(node("span", "pill", number(detail.total_stream_items)));
+  name.append(line, node("p", "muted", task?.task_title || selected));
+  bar.append(back, name, subView === "prompt" ? promptControls() : streamControls());
+  header.append(bar);
+  if (subView === "prompt") appendRoundTabs(header);
+  return header;
+}
+function setSubView(next) {
+  const previous = subView;
+  if (previous === next) return;
+  captureDisclosures(previous ? subLayer : detailView);
+  clearConfirm();
+  subView = next;
+  byId("sub-heading").replaceChildren();
+  byId("sub-body").replaceChildren();
+  byId("sub-body").scrollTop = 0;
+  if (!next) {
+    for (const el of detailView.querySelectorAll("[data-open-key]")) el.open = detailState.opened.has(el.dataset.openKey);
+  }
+  render();
+  (next ? byId("back-sub") : byId("expand-" + previous))?.focus({preventScroll: true});
+}
+function renderDetail(task) {
+  const promptKey = [detail?.prompts, detailState.round, detailState.raw];
+  const streamKey = [detail?.messages, detail?.total_stream_items, detail?.stderr_tail, detail?.summary_only, detailState.filter];
+  if (subView) {
+    captureDisclosures(subLayer);
+    const prompt = subView === "prompt";
+    detailSection("reading-header", [subView, task?.task_title, prompt ? promptKey :
+      [detailState.filter, detail?.total_stream_items]], () => subHeader(task), byId("sub-heading"));
+    detailSection("reading-body", [subView, prompt ? promptKey : streamKey],
+      () => prompt ? promptContent(true) : streamContent(true), byId("sub-body"));
+    return;
+  }
+  captureDisclosures(detailView);
+  const header = detailSection("detail-header", [task?.task_id, task?.task_title, task?.status, missingSelected],
+    () => detailHeader(task), byId("detail-heading"));
+  syncCancel(header, task, false);
+  if (!task) {
+    detailView.replaceChildren();
+    return;
+  }
+  const c = detail?.config || task;
+  const rt = detail?.runtime || task;
+  detailSection("configuration", [c.task_id, c.session_id, c.effective_model, c.effective_reasoning_effort,
+    c.effective_service_tier, c.fast_mode, c.service_tier_source, detail?.config],
+    () => configuration(c));
+  detailSection("runtime", [rt, live(task) && task.receivedAt], () => runtimePanel(task, rt));
+  detailSection("prompt", promptKey, promptPanel);
+  detailSection("stream", streamKey, streamPanel);
+  const panel = detailSection("evaluation", task.task_id, () => evaluation(task));
+  panel.querySelector("form").update(task);
+  updateReplies(panel.querySelector(".replies"), task.feedback?.user_first_prompts || []);
+}
+function renderAnalytics() {
+  const previousScroll = analyticsView.querySelector(".table-scroll");
+  const scrollPosition = previousScroll?.scrollLeft ?? 0;
+  const restoreFocus = previousScroll && document.activeElement === previousScroll;
+  const overall = analytics?.overall;
+  if (!overall) {
+    analyticsView.replaceChildren(node("p", "empty", t(receivedResult ? "noAnalytics" : "connecting")));
+    return;
+  }
+  const kpis = node("dl", "kpis");
+  for (const [label, value] of [
+    [t("totalTasks"), number(overall.task_count)], [t("completionRate"), percent(overall.completion_rate)],
+    [t("firstPassRate"), percent(overall.first_pass_rate)], [t("avgDuration"), duration(overall.avg_duration_seconds)],
+    [t("totalTokens"), number(overall.total_tokens)], [t("avgRating"), number(overall.avg_rating, 2)],
+  ]) {
+    const metric = node("div");
+    metric.append(node("dt", "", label), node("dd", "", value));
+    kpis.append(metric);
+  }
+  const section = node("section", "section");
+  const heading = node("h2", "", t("modelEffort"));
+  heading.id = "matrix-heading";
+  section.append(heading);
+  const rows = analytics.by_model_effort ?? [];
+  if (rows.length) {
+    const table = node("table", "analytics-table");
+    table.setAttribute("aria-labelledby", heading.id);
+    const header = table.createTHead().insertRow();
+    for (const name of ["model", "effort", "taskCount", "avgTime", "avgTokens", "reworkRate", "avgRating"].map(key => t(key))) {
+      const cell = node("th", "", name);
+      cell.scope = "col";
+      header.append(cell);
+    }
+    const body = table.createTBody();
+    for (const row of rows) {
+      const line = body.insertRow();
+      for (const value of [row.model, row.reasoning_effort, number(row.task_count),
+        duration(row.avg_duration_seconds), number(row.avg_total_tokens), percent(row.rework_rate),
+        number(row.avg_rating, 2)]) {
+        line.append(node("td", "", value));
+      }
+    }
+    const scroll = node("div", "table-scroll");
+    scroll.tabIndex = 0;
+    scroll.setAttribute("role", "region");
+    scroll.setAttribute("aria-labelledby", heading.id);
+    scroll.append(table);
+    section.append(scroll);
+  } else {
+    section.append(node("p", "empty", t("noTelemetry")));
+  }
+  const hint = node("p", "export-hint", t("localExports"));
+  for (const [index, file] of ["telemetry.jsonl", "report.md", "telemetry.csv"].entries()) {
+    if (index) hint.append(" · ");
+    hint.append(node("code", "", `${telemetryDir.replace(/\/$/, "")}/${file}`));
+  }
+  analyticsView.replaceChildren(kpis, section, hint);
+  const scroll = analyticsView.querySelector(".table-scroll");
+  if (scroll) {
+    scroll.scrollLeft = scrollPosition;
+    if (restoreFocus) scroll.focus({preventScroll: true});
+  }
+}
+
+function renderFilterCounts() {
+  const ratedCount = tasks.filter(isRated).length;
+  const unratedCount = tasks.filter(task => !isRated(task)).length;
+  byId("all").textContent = `${t("all")} (${total})`;
+  byId("rated").textContent = `${t("rated")} (${ratedCount})`;
+  byId("unrated").textContent = `${t("unrated")} (${unratedCount})`;
+
+  const active = byId("active-only");
+  active.lastElementChild.textContent = `${t("active")} (${count})`;
+  const hasDot = active.childElementCount > 1;
+  if (count > 0 && !hasDot) {
+    const dot = node("i", "dot running");
+    dot.setAttribute("aria-hidden", "true");
+    active.prepend(dot);
+  } else if (count === 0 && hasDot) {
+    active.firstElementChild.remove();
+  }
+}
+
+function placeLanguageToggle() {
+  const target = byId(subView ? "sub-language" : view === "detail" ? "detail-language" : "masthead-actions");
+  if (languageToggle.parentElement !== target) target.append(languageToggle);
+}
+
+function render() {
+  renderQuota();
+  renderFilterCounts();
+  const overlay = view === "detail";
+  homeLayer.inert = overlay;
+  detailLayer.inert = !!subView;
+  detailLayer.hidden = !overlay;
+  subLayer.hidden = !subView;
+  document.body.classList.toggle("overlay-open", overlay);
+  byId("filters").hidden = view === "analytics";
+  for (const name of taskFilters) pressed(byId(name), filter === name);
+  pressed(byId("show-tasks"), view !== "analytics"); pressed(byId("show-analytics"), view === "analytics");
+  tasksView.hidden = view === "analytics"; analyticsView.hidden = view !== "analytics";
+  if (view === "tasks") renderTasks();
+  else if (view === "analytics") renderAnalytics();
+  else renderDetail(selectedTask());
+  placeLanguageToggle();
+  tick();
+}
+
+function stop() {
+  disposed = true;
+  clearConfirm();
+  clearTimeout(pollTimer);
+  clearInterval(tickTimer);
+  resizeObserver?.disconnect();
+  for (const request of pending.values()) {
+    clearTimeout(request.timeout);
+    request.reject(copyError("closed"));
+  }
+  pending.clear();
+}
+
+window.addEventListener("message", event => {
+  const msg = event.data;
+  if (preview || disposed || event.source !== parentWindow || msg?.jsonrpc !== "2.0") return;
+  if (parentOrigin !== "*" && event.origin !== parentOrigin) return;
+  if (msg.method === "ping" || msg.method === "ui/resource-teardown") {
+    if (msg.id !== undefined) post({id: msg.id, result: {}});
+    if (msg.method === "ui/resource-teardown") stop();
+  } else if (msg.method === "ui/notifications/host-context-changed") {
+    hostContext(msg.params);
+  } else if (msg.method === "ui/notifications/tool-input") {
+    const candidate = msg.params?.arguments?.task_id;
+    const next = typeof candidate === "string" ? candidate : "";
+    if (next !== selected) switchView(next ? "detail" : "tasks", next);
+  } else if (msg.method === "ui/notifications/tool-result") {
+    const data = toolPayload(msg.params);
+    const detailOnly = !!data?.selected_task && data.tasks?.length === 0;
+    if (msg.params?.isError || !setSnapshot(data, {detailOnly})) {
+      const message = msg.params?.content?.[0]?.text;
+      showNotice(message ? new Error(message) : copyError("loadFailed"));
+    } else {
+      showNotice(null);
+      if (!selected && data.tasks.length < Math.min(data.total || 0, 200)) refresh();
+      else schedule();
+    }
+  } else if (msg.method === "ui/notifications/tool-cancelled") {
+    showNotice(msg.params?.reason ? new Error(msg.params.reason) : copyError("hostCancelled"));
+  } else if (!msg.method && msg.id === 1 && !ready) {
+    if (msg.error) { showNotice(msg.error.message ? new Error(msg.error.message) : copyError("initFailed")); return; }
+    if (event.origin && event.origin !== "null") parentOrigin = event.origin;
+    hostContext(msg.result?.hostContext);
+    ready = true;
+    post({method: "ui/notifications/initialized", params: {}});
+    if (typeof ResizeObserver === "function") {
+      resizeObserver = new ResizeObserver(() => {
+        post({method: "ui/notifications/size-changed", params: {
+          width: document.documentElement.clientWidth, height: Math.ceil(document.body.getBoundingClientRect().height),
+        }});
+      });
+      resizeObserver.observe(document.body);
+    }
+    refresh();
+  } else if (!msg.method && pending.has(msg.id)) {
+    const request = pending.get(msg.id);
+    pending.delete(msg.id);
+    clearTimeout(request.timeout);
+    if (msg.error) request.reject(msg.error.message ? new Error(msg.error.message) : copyError("toolFailed"));
+    else request.resolve(msg.result);
+  }
+});
+
+function demoQuota(mode) {
+  const now = Date.now();
+  const seconds = Math.floor(now / 1000);
+  const weekly = {slot: mode === "weekly" ? "primary" : "secondary", label: "7d", used_percent: 78,
+    remaining_percent: 22, window_duration_mins: 10080, resets_at: seconds + 190800};
+  const hourly = {slot: "primary", label: "5h", used_percent: 16,
+    remaining_percent: 84, window_duration_mins: 300, resets_at: seconds + 11520};
+  return {updated_at: new Date(now).toISOString(), limit_id: "codex", plan_type: mode === "weekly" ? "prolite" : "pro",
+    windows: mode === "weekly" ? [weekly] : [hourly, weekly]};
+}
+
+function demoAnalytics(sample) {
+  const settled = sample.filter(task => !live(task) && task.status !== "failed");
+  const mean = values => values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
+  const rates = (numerator, denominator) => denominator ? numerator / denominator : 0;
+  const groupStats = tasks => ({
+    task_count: tasks.length,
+    avg_duration_seconds: mean(tasks.map(task => task.total_duration_seconds ?? task.elapsed_seconds)),
+    avg_total_tokens: mean(tasks.map(task => task.total_usage ?? task.usage).filter(Boolean).map(totalTokens)),
+    rework_rate: rates(tasks.filter(task => task.rework_count > 0).length, tasks.length),
+    avg_rating: mean(tasks.map(task => task.feedback?.rating).filter(value => value != null)),
+  });
+  const completed = settled.filter(task => task.status === "completed");
+  const groups = new Map();
+  for (const task of settled) {
+    const key = JSON.stringify([task.effective_model, task.effective_reasoning_effort]);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(task);
+  }
+  return {
+    overall: {
+      ...groupStats(settled),
+      completion_rate: rates(completed.length, settled.length),
+      first_pass_rate: rates(completed.filter(task => !task.rework_count).length, completed.length),
+      total_tokens: settled.reduce((sum, task) => sum + totalTokens(task.total_usage ?? task.usage ?? {}), 0),
+    },
+    by_model_effort: Array.from(groups.values(), group => ({
+      model: group[0].effective_model, reasoning_effort: group[0].effective_reasoning_effort, ...groupStats(group),
+    })),
+  };
+}
+
+function demoTasks(language = locale) {
+  const ago = seconds => new Date(Date.now() - seconds * 1000).toISOString();
+  const chinese = language === "zh";
+  const localized = [
+    ["追踪实时任务活动", "会话运行期间显示当前命令和耗时，包括在独立工作树中启动的任务。"],
+    ["验证安装程序升级", "在已有安装的环境中测试升级。保留用户设置，并确认升级后仍可打开监控面板。",
+      "升级和回滚检查均已通过，现有设置已保留。"],
+    ["改善状态栏的可读性", "同时显示会话名称和耗时，确保工作区路径较长时终端输出仍清晰易读。",
+      "终端较窄时，状态栏仍会显示会话名称。"],
+    ["检查遥测数据导出", "核对任务导出记录和月度报告，找出缺失的记录。", "缺少月度导出测试数据。"],
+  ];
+  const entries = [
+    ["live-observability", "Trace live task activity", "Surface the current command and elapsed time while a session is running, including work started in an isolated worktree.",
+      "running", 102, 66000, 57000, 1380, "command", "python3 -m unittest discover -s tests -v"],
+    ["installer-validation", "Verify installer upgrades", "Exercise upgrades against an existing installation. Preserve user settings and check that the bundled monitor stays available after the upgrade.",
+      "completed", 407.18, 1380000, 1251660, 4173, "report", "Upgrade and rollback checks passed with existing settings preserved."],
+    ["statusline-cleanup", "Make the status line easier to scan", "Show the session name and elapsed time together. Keep the terminal output readable when the workspace path is long.",
+      "completed", 36, 23800, 9200, 460, "report", "The status line now keeps the session name visible in narrow terminals."],
+    ["export-validation", "Check the telemetry export", "Compare the exported task ledger with the monthly report and identify any missing records.",
+      "failed", 19, 12000, 3100, 300, "error", "The monthly export fixture is missing."]
+  ];
+  return entries.map(([id, title, prompt, status, seconds, input, cached, output, kind, activity], i) => {
+    if (chinese) {
+      [title, prompt] = localized[i];
+      activity = localized[i][2] ?? activity;
+    }
+    const start = ago(seconds + i * 570);
+    const project = ["codex-castor", "codex-castor", "HikariDaily", "telemetry-lab"][i];
+    const usage = {input_tokens: input, cached_input_tokens: cached, output_tokens: output,
+      reasoning_output_tokens: Math.floor(output / 3), total_tokens: input + output};
+    return {task_id: id, task_title: title, prompt_preview: prompt, task_summary: prompt,
+      round: i === 1 ? 2 : 1, rework_count: i === 1 ? 1 : 0, status, alive: status === "running",
+      current_activity: activity, latest_activity: {kind, text: activity}, session_id: "castor-demo-0" + (i + 1),
+      effective_model: "gpt-6.2-sol", effective_reasoning_effort: i === 1 ? "xhigh" : "high",
+      model_source: "runtime_rollout", reasoning_effort_source: i === 1 ? "override" : "config",
+      config_model: "gpt-6.2-sol", config_reasoning_effort: "high", project, requested_workdir: "/workspace/" + project, workdir: "/workspace/" + project,
+      worktree_branch: i < 2 ? "codex/" + id : null, created_at: start, round_started_at: i === 1 ? ago(650) : start,
+      updated_at: ago(i * 570), finished_at: i ? ago(i * 570) : null,
+      elapsed_seconds: i === 1 ? 80 : seconds, total_duration_seconds: i ? seconds : null,
+      total_usage: i ? usage : null, usage, event_count: [12, 69, 18, 7][i], exit_code: i ? (i === 3 ? 1 : 0) : null,
+      feedback: i === 1 ? {rating: 4, verdict: "accepted",
+        notes: chinese ? "已在现有安装上验证升级。" : "Verified the upgrade on an existing install.",
+        user_first_prompts: [
+          {round: 1, prompt: chinese ? "请同时测试安装中断后的回滚。" : "Please also cover rollback when the installer is interrupted."},
+          {round: 2, prompt: chinese ? "我也在自己的电脑上验证了升级。" : "The upgrade works on my machine too."},
+        ]} : {}};
+  });
+}
+function updateDemoCopy(previous) {
+  const oldSamples = new Map(demoTasks(previous).map(task => [task.task_id, task]));
+  const samples = new Map(demoTasks().map(task => [task.task_id, task]));
+  for (const task of tasks) {
+    const old = oldSamples.get(task.task_id);
+    const sample = samples.get(task.task_id);
+    if (!sample) continue;
+    task.task_title = sample.task_title;
+    task.prompt_preview = task.task_summary = sample.prompt_preview;
+    if (task.latest_activity?.text === old.latest_activity.text) {
+      task.latest_activity = sample.latest_activity;
+      task.current_activity = sample.current_activity;
+    }
+    if (sample.feedback.user_first_prompts) {
+      task.feedback = {...task.feedback, user_first_prompts: sample.feedback.user_first_prompts};
+      if (task.feedback.notes === old.feedback.notes) task.feedback.notes = sample.feedback.notes;
+    }
+  }
+  const task = selectedTask();
+  if (task) detail = demoDetail(task);
+}
+function demoDetail(task) {
+  const id = task.task_id;
+  const multi = task.round > 1;
+  const copy = (zh, en) => locale === "zh" ? zh : en;
+  const firstPrompt = "# " + task.task_title + "\n\n" + task.prompt_preview + copy(
+    "\n\n## 验证\n\n- 在项目工作区运行相关检查。\n- 在**最终报告**中记录结果。",
+    "\n\n## Verification\n\n- Run the focused checks in the project workspace.\n- Record the results in the **final report**.");
+  const prompts = [{round: 1, kind: "dispatch", filename: "spec.md", text: firstPrompt, truncated: false}];
+  if (multi) prompts[0].text += copy([
+    "", "## 已有安装", "从包含自定义配置的工作区开始。先记录当前设置，以便在升级后逐项核对。",
+    "", "### 升级检查", "1. 在临时主目录中安装旧版本。", "2. 添加一项项目设置和一个无关的服务配置。",
+    "3. 连续升级两次，每次都对比生成的配置。",
+    "", "### 资源检查", "通过本地 MCP 服务读取随包分发的监控面板并检查资源类型。",
+    "", "```sh", "python3 scripts/doctor.py --repo-only", "```", "", "---",
+    "> 所有安装测试数据均须保留在临时工作区。", "",
+    "## 验收", "第二次升级后，设置应与第一次升级后相同。在报告中记录检查结果，并列出需要手动恢复的文件。",
+  ].join("\n"), [
+    "", "## Existing installations", "Start with a workspace that already contains a customized configuration. " +
+    "Record the settings before the upgrade so the test can compare individual values afterward.",
+    "", "### Upgrade checks", "1. Install the earlier release in a temporary home directory.",
+    "2. Add a project-specific setting and an unrelated server entry.",
+    "3. Run the upgrade twice and compare the generated configuration after each run.",
+    "", "### Resource checks", "Read the bundled monitor through the local MCP server and verify the resource type.",
+    "", "```sh", "python3 scripts/doctor.py --repo-only", "```", "", "---",
+    "> Keep all installation fixtures inside the temporary workspace.", "",
+    "## Acceptance", "The second upgrade must preserve the same settings as the first. " +
+    "Record the checks in the report and list any files that need manual recovery."
+  ].join("\n"));
+  if (multi) prompts.push({round: 2, kind: "resume", filename: "feedback-r2.md", truncated: false,
+    text: copy("## 验证回滚\n\n> 请同时测试安装中断后的回滚。\n\n1. 从已有安装开始。\n2. 中断升级。\n3. 确认原有设置仍然完整。\n\n```sh\npython3 scripts/doctor.py --repo-only\n```",
+      "## Verify rollback\n\n> Please also cover rollback when the installer is interrupted.\n\n1. Start with an existing install.\n2. Interrupt the upgrade.\n3. Check that the original settings remain intact.\n\n```sh\npython3 scripts/doctor.py --repo-only\n```")});
+  const messages = [];
+  const add = (round, kind, title, body = "", meta = {}, status = "completed") =>
+    messages.push({round, kind, title, body, meta, status});
+  const rounds = [];
+  for (const p of prompts) {
+    const last = p.round === task.round;
+    const usage = Object.fromEntries(Object.entries(task.usage).map(([k,v]) =>
+      [k, multi ? (last ? Math.ceil(v / 2) : Math.floor(v / 2)) : v]));
+    usage.total_tokens = usage.input_tokens + usage.output_tokens;
+    rounds.push({round: p.round, kind: p.kind, prompt_file: p.filename, model: task.effective_model,
+      reasoning_effort: task.effective_reasoning_effort, duration_seconds: multi ? (last ? 80 : 327.18) : task.elapsed_seconds,
+      status: last ? task.status : "completed", usage, started_at: p.round === 1 ? task.created_at : task.round_started_at,
+      finished_at: last ? task.finished_at : task.round_started_at});
+    if (multi) add(p.round, "round_start", "Round " + p.round + " · " + cap(p.kind));
+    if (multi && !last) {
+      add(p.round, "reasoning", "Reasoning", copy("对比再次安装前后的设置。", "Compare the settings before and after a second installation."));
+      add(p.round, "tool", "read_resource", "", {server: "workspace", tool: "read_resource"});
+      const query = copy("安装程序的回滚机制", "Installer rollback semantics");
+      add(p.round, "search", query, "", {queries: [query]});
+    }
+    add(p.round, "message", "Assistant", last && multi ?
+      copy("我会在已有安装上验证回滚。", "I’ll check rollback against the existing installation.") :
+      copy("我会先检查相关测试数据和当前实现。", "I’ll start by checking the relevant fixtures and the current implementation."));
+    if (multi) add(p.round, "file_change", "Changed 2 files", "", {files: [
+      {kind: "update", path: "scripts/install.py"}, {kind: "update", path: "tests/test_install_and_doctor.py"}]});
+    const cmd = multi ? "python3 scripts/doctor.py --repo-only" : task.alive ?
+      task.latest_activity.text : "python3 -m unittest discover -s tests";
+    add(p.round, "command", cmd, task.alive ? "" : task.status === "failed" ? "FileNotFoundError: monthly.jsonl" :
+      copy("正在检查任务产物…\n所有检查均已通过。", "Checking task artifacts…\nAll checks passed."),
+      {command: cmd, exit_code: last ? task.exit_code : 0}, last ? task.status : "completed");
+    if (task.status === "failed") add(p.round, "error", "Error", task.latest_activity.text, {}, "failed");
+    if (task.status === "completed") {
+      if (last) add(p.round, "report", "Final Report", task.latest_activity.text,
+        {status: "completed", summary: task.latest_activity.text, files_changed: multi ? ["scripts/install.py", "tests/test_install_and_doctor.py"] :
+          ["scripts/statusline.py"], commands_run: [cmd],
+          tests_summary: copy("所有相关检查均已通过。", "All targeted checks passed."), open_issues: []});
+      add(p.round, "turn_status", "Turn completed", "", {usage});
+    }
+  }
+  const config = {...task, effective_workdir: task.workdir, requested_workdir: task.workdir,
+    worktree_enabled: !!task.worktree_branch, round_count: task.round};
+  return {task_id: id, task_title: task.task_title, config, runtime: {...task, rounds,
+    total_duration_seconds: task.total_duration_seconds ?? task.elapsed_seconds}, prompts, messages,
+    total_stream_items: messages.length, messages_truncated: false,
+    stderr_tail: task.status === "failed" ? "FileNotFoundError: fixtures/monthly.jsonl\n" +
+      copy("导出检查已退出，退出码为 1。", "Export check exited with code 1.") : ""};
+}
+
+applyStaticCopy();
+languageToggle.addEventListener("click", () => setLocale(locale === "zh" ? "en" : "zh"));
+byId("quota-chip").addEventListener("click", refreshQuota);
+for (const name of ["tasks", "analytics"]) byId("show-" + name).addEventListener("click", () => switchView(name));
+for (const name of taskFilters) byId(name).addEventListener("click", () => {
+  filter = name; render();
+});
+document.addEventListener("keydown", event => {
+  if (event.key === "Tab" && selected) {
+    const layer = subView ? subLayer : detailLayer;
+    const controls = [...layer.querySelectorAll("button, input, select, textarea, summary, [tabindex]")]
+      .filter(el => el.tabIndex >= 0 && !el.disabled && el.getClientRects().length);
+    const first = controls[0], last = controls.at(-1);
+    if (event.shiftKey && document.activeElement === first || !event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+    }
+    return;
+  }
+  if (event.key !== "Escape" || event.target.closest("input, select, textarea")) return;
+  if (confirmTask) { clearConfirm(); render(); }
+  else if (subView) setSubView("");
+  else if (view === "detail") switchView("tasks");
+});
+detailLayer.addEventListener("click", event => {
+  if (event.target === detailLayer) switchView("tasks");
+});
+subLayer.addEventListener("click", event => {
+  if (event.target === subLayer) setSubView("");
+});
+tickTimer = setInterval(tick, 1000);
+if (preview) {
+  byId("preview").hidden = false;
+  const params = new URLSearchParams(location.search);
+  const theme = params.get("theme");
+  const media = window.matchMedia("(prefers-color-scheme: dark)");
+  const applyTheme = () => hostContext({theme: ["light", "dark"].includes(theme) ? theme : media.matches ? "dark" : "light"});
+  media.addEventListener("change", applyTheme);
+  applyTheme();
+  const sample = demoTasks();
+  setSnapshot({server_time: new Date().toISOString(), tasks: sample, analytics: demoAnalytics(sample),
+    quota: demoQuota(params.get("quota"))});
+  if (sample.some(t => t.task_id === params.get("task"))) {
+    switchView("detail", params.get("task"));
+    if (["prompt", "stream"].includes(params.get("sub"))) setSubView(params.get("sub"));
+  }
+} else {
+  render();
+  post({id: 1, method: "ui/initialize", params: {
+    appInfo: {name: "codex-castor-monitor", version: "1.2.0"},
+    appCapabilities: {availableDisplayModes: ["inline"]}, protocolVersion: protocol,
+  }});
+}
+</script>
+</body>
+</html>
