@@ -1,108 +1,126 @@
-# agy2codex (Antigravity ↔ Codex MCP 桥)
+# agy2codex
 
-基于 https://github.com/JAY201368/codex-castor 进行个性化改造
+## 为什么做 agy2codex
 
-本项目在 Antigravity 中注册为 `agy2codex` MCP 服务。Gemini 梳理需求，本地 Codex CLI 先做只读评审，用户确认后可沿用同一会话实施，最后由 Gemini 独立验收。
+Gemini 比较会讲人话，想法丰富也多，但是幻觉很重。GPT 挺细心的，可惜防御性太强，乃全自动叠加机。所以搭建 `agy2codex`，让 Antigravity 里的 Gemini 和本地 Codex 先聊聊方案，拿实际代码核对各自的判断。Codex 接着刚才的讨论动手，Gemini 再自己看改动、跑测试，回来讲清楚做成了什么，还有哪些地方要收尾。项目基于 [Codex Castor](https://github.com/JAY201368/codex-castor)个性化适配修改。
 
-## 动机
+[快速开始](#快速开始) · [在 Antigravity 中使用](#在-antigravity-中使用) · [任务监控](#任务监控) · [配置与排查](#配置与排查)
 
-ChatGPT 往往不太“讲人话”，但工程落地稳、推理可靠；Gemini 想象力更丰富、沟通直观，但更容易产生幻觉。这个 MCP 桥的初衷就是让两者互补协作——先由两者围绕方案互相讨论、交叉核验，再由用户拍板并落地实现，从而取得更好的效果。
+## 快速开始
 
-## 使用方式
+准备 **Python 3.9+、Git、Antigravity** 和已登录的本地 **Codex CLI**。服务使用 Python 标准库。Windows 使用原生 `codex.exe`。
 
-在 Antigravity 聊天中把目标和项目路径交给 Gemini。后续直接在同一聊天里追问或确认，Gemini 会用返回的 `task_id` 接上 Codex 会话。
+在仓库根目录运行对应命令。
 
-1. **先审方案。** Gemini 用 `codex_discuss` 发起只读评审，带回可行性分析、待确认问题、建议和风险。需要补充条件或追问时，继续使用 `codex_discuss` 和原 `task_id`。
-
-   > 请用 agy2codex 和 Codex 只读讨论这次改动。先检查现有代码，列出风险、需要我决定的问题和验收方法。等我确认后再动手。
-
-2. **确认后在原会话实施。** Gemini 用 `codex_resume` 提交原 `task_id` 和用户确认的范围、约束及验收要求。Codex 会沿用讨论中的上下文和工作目录。
-
-   > 方案确认。请把决定交回刚才的 Codex 会话，用 `workspace-write` 实施。完成后请你检查 diff，并独立跑一遍约定的测试。
-
-3. **验收或返工。** Gemini 对照交付报告检查实际改动并运行验收命令，再汇报结果。需要修复时，用 `codex_resume` 在原任务中提交具体缺陷、失败的测试及预期行为。
-
-讨论、派发和续接都由 Antigravity 在后台执行，完成后自动返回结果。运行中可在 **agy2codex** 面板查看进度，也可用 `codex_status` 单次查询。
-
-### 独立派发与 Git 工作树
-
-已有确定方案、需要开启独立会话，或要在同一仓库并行实施时，让 Gemini 用 `codex_dispatch` 提交包含背景、改动范围和验收命令的完整规格。单任务默认直接使用 `workdir`。并行任务分别设置 `use_worktree: true`，从 `base_ref`（默认 `HEAD`）为每个任务创建工作树和 `codex/<task_id>` 分支。需要在工作树里实施已讨论的方案时，也用 `codex_dispatch`，由 Gemini 把确认后的方案写进新任务规格。
-
-工作树验收后，先合并或挑拣需要的提交，再用 `codex_cleanup_worktree` 清理。如果要同时删除任务分支，可传 `delete_branch: true`。
-
-### 沙箱与重复提交
-
-- `codex_discuss` 固定使用 `read-only`。`codex_dispatch` 和 `codex_resume` 可设置 `sandbox` 为 `workspace-write`（工作区可写）、`read-only`（只读）或 `danger-full-access`（以当前系统用户权限运行）。新派发和讨论转实施时默认全权限，后续实施沿用上一轮沙箱，除非显式覆盖。工作树隔离 Git 改动，写入权限由沙箱决定。
-- 三个后台工具都支持可选的 `request_key`（去除首尾空白后为 1 至 128 个字符）。同一提交因连接问题需要重试时复用原键。原轮仍在运行会提示已有任务，结束后会返回原轮结果并标记 `idempotent_replay: true`。新一轮或修改后的请求使用新键。
-
-### MCP 工具
-
-| 工具 | 用途 |
-| --- | --- |
-| `codex_discuss` | 首轮传项目绝对路径 `workdir` 和 `message` 或 `message_file`。后续可用原 `task_id` 继续讨论。 |
-| `codex_dispatch` | 用 `workdir` 和 `spec` 或 `spec_file` 派发新任务。 |
-| `codex_resume` | 用 `task_id` 和 `feedback` 或 `feedback_file` 从讨论转实施，或在原任务中返工。 |
-| `codex_status` | 用 `task_id` 单次查询状态，省略时列出近期任务。 |
-| `codex_cancel` | 用 `task_id` 停止运行中的任务。 |
-| `codex_feedback` | 按 `task_id` 记录评分、验收结论、标签或备注，可用 `round` 指定轮次。 |
-| `codex_cleanup_worktree` | 用 `task_id` 清理该任务的托管 Git 工作树。 |
-| `codex_monitor` | 打开 Antigravity App 的 agy2codex 面板，也可获取任务快照。 |
-
-### 模型与推理强度
-
-讨论、派发和续接都支持用 `model`、`reasoning_effort` 覆写本轮配置。可以直接在聊天中指定，例如「这轮用 `medium` 推理强度」。首次派发时，`codex-orchestrator` 技能会参考本机 Codex 的模型缓存选择可用的模型和推理强度。首次调用若省略这些参数，则由 Codex 配置决定。续接时可沿用原会话的设置。Antigravity App 的输入框旁若显示 Codex 控件，可在控件中切换极速模式（Fast mode），也可在单轮调用中用 `fast_mode` 指定。
-
-## 安装与配置
-
-需要 Python 3.9+、Git、Antigravity 和已登录的本地 Codex CLI。安装和运行使用 Python 标准库。Windows 请使用原生 `codex.exe`。在仓库根目录执行对应命令。
-
-### Windows PowerShell
+**Windows PowerShell**
 
 ```powershell
 py -3 scripts/install.py
 py -3 scripts/doctor.py
 ```
 
-### macOS 和 Linux
+**macOS 和 Linux**
 
 ```sh
 python3 scripts/install.py
 python3 scripts/doctor.py
 ```
 
-安装器会把服务文件复制到 `~/.gemini/config/codex-castor/`，在 `~/.gemini/config/mcp_config.json` 注册 `agy2codex`，并安装 `PreInvocation` 钩子、`codex-orchestrator` 技能和 `GEMINI.md` 协作规则。已安装的版本可重新运行安装命令更新。安装或更新后重启 Antigravity。`doctor.py` 会检查依赖、配置和 MCP 握手。
+安装器注册 `agy2codex` MCP 服务，并部署 `codex-orchestrator` 技能、`GEMINI.md` 协作规则和 `PreInvocation` 钩子。服务文件位于 `~/.gemini/config/codex-castor/`，注册配置位于 `~/.gemini/config/mcp_config.json`。`doctor.py` 检查依赖、配置和 MCP 握手。完成后重新加载 Antigravity。
 
-- 安装或更新时加 `--install-statusline`，可在 Antigravity CLI 状态栏查看运行中的任务。
-- 安装前加 `--dry-run` 可预览配置改动。无法自动找到 Codex 时，可传 `--codex-bin` 指定可执行文件的完整路径。
-- 手动配置或通过 CC Switch 管理时，将 Python、服务脚本和 Codex 的路径替换为本机路径，并同步新版 `tools` 列表。安装器会一并配置技能和钩子。后台工具的设置见 [MCP 配置示例](config/mcp_config.example.json)。
+> [!TIP]
+> 已安装的版本可以用同一条安装命令更新。若通过 CC Switch 管理 MCP，在 `agy2codex` 条目里同步新版 `tools` 列表和本机路径。后台设置见 [MCP 配置示例](config/mcp_config.example.json)。
 
-### 可选环境变量
+## 在 Antigravity 中使用
 
-| 变量 | 用途 |
-| --- | --- |
-| `CODEX_BIN` | 指定 Codex CLI 可执行文件。安装器会尝试自动发现，也可用 `--codex-bin` 显式配置。 |
-| `CODEX_CASTOR_STATE_DIR` | 覆盖运行状态目录，默认为 `~/.gemini/codex-castor/`。自定义时，让 MCP 服务、钩子和终端工具使用同一个目录。 |
-| `CODEX_CASTOR_LANG` | 设置 `watch.py` 和 `statusline.py` 的显示语言，默认 `zh`，可设为 `en`。两个脚本也支持 `--lang zh` 或 `--lang en`。 |
-| `CODEX_CASTOR_DISABLE_COMPOSER_UI` | 设为 `1` 可关闭 Antigravity App 输入框旁的 Codex 控件。 |
-
-## 监控与任务记录
-
-在 Antigravity App 打开 **agy2codex** 面板，可查看任务处于讨论还是实施阶段，以及进度、沙箱、运行模型、推理强度和用量。也可查看报告与失败原因、取消任务或填写反馈。面板默认显示简体中文，可用 `EN` / `中文` 按钮切换。
-
-在仓库根目录可用以下命令查看实时列表、追踪指定任务或汇总历史数据。macOS 和 Linux 将 `py -3` 换成 `python3`。
-
-```powershell
-py -3 scripts/watch.py
-py -3 scripts/watch.py --follow TASK_ID
-py -3 scripts/analytics.py summary
+```mermaid
+flowchart LR
+    Discuss["只读讨论<br/>codex_discuss"] --> Approve["用户确认"]
+    Approve --> Implement["原会话实施<br/>codex_resume"]
+    Implement --> Review["Gemini 独立验收"]
+    Review -->|需要返工| Implement
 ```
 
-默认情况下，`~/.gemini/codex-castor/tasks/<task_id>/` 保存任务规格、各轮讨论提示（`discuss-rN.md`）、实施反馈、事件日志和交付报告。状态目录下的 `telemetry.jsonl`、`telemetry.csv` 和 `report.md` 汇总运行数据和用户反馈。安装的 `PreInvocation` 钩子会在任务完成后记录用户的首条回复。
+### 从讨论到交付
 
-## 排查与卸载
+先在聊天里给 Gemini 项目路径和目标。
 
-- 连接或工具异常时，先运行 `py -3 scripts/doctor.py` 检查已安装配置。只检查本仓库和 MCP 握手时，加 `--repo-only`。
-- 任务失败时，先看 agy2codex 面板或工具结果中的 `report` 和 `git`，再按 `artifacts` 指向的路径查看事件日志和 stderr。
-- 卸载时先关闭 Antigravity，再运行 `py -3 scripts/install.py --uninstall`。默认保留运行状态。加 `--purge-state` 会删除默认状态目录及其中的任务历史和托管工作树文件。
+> 请用 agy2codex 和 Codex 只读评审这次改动。先看现有代码，告诉我风险、待确认问题和验收方法。等我确认后再动手。
 
-macOS 和 Linux 的排查及卸载命令用 `python3` 替换 `py -3`。自动化测试和真实客户端的验收步骤见 [Windows 测试说明](docs/windows-testing.md)。
+有疑问就在同一聊天里追问。Gemini 用原 `task_id` 继续 `codex_discuss`。你确认方案后，可以这样交接。
+
+> 方案确认。请把决定交回刚才的 Codex 会话，用 `workspace-write` 实施。完成后请检查实际 diff，并独立跑一遍约定的测试。
+
+Gemini 用原 `task_id` 调用 `codex_resume`，Codex 沿用讨论上下文和工作目录。Gemini 对照报告核对实际改动和测试，有缺陷就把具体反馈交回原任务。讨论、独立派发和续接在后台执行，结果会自动返回 Antigravity。
+
+`codex-orchestrator` 让 Gemini 用英文向 Codex 提交问题、规格和反馈，并请求英文报告。Gemini 用你的语言汇报，项目中的代码、命令、路径和原文照录。
+
+### 额度耗尽后继续
+
+Codex 确认额度耗尽时，Gemini 会暂停当前协作，保留任务编号和已有改动，告诉你停在哪一步，并在可用时给出重置时间。此时 Gemini 结束当前轮，等你回到原聊天说「继续」。
+
+收到「继续」后，Gemini 查询一次额度。恢复后从暂停处接着做，仍在讨论的任务继续只读讨论，已批准的实施沿用原有范围和权限。额度仍不足或暂时无法确认时，任务继续等待你的下一次消息。
+
+### 独立派发与 Git 工作树
+
+方案已定且需要独立会话或工作树时，用 `codex_dispatch` 提交包含背景、范围和验收命令的完整规格。单任务默认在指定目录运行。同一仓库并行实施时，为每项任务设置 `use_worktree: true`，从 `base_ref`（默认 `HEAD`）创建独立工作树和 `codex/<task_id>` 分支。
+
+验收后先合并或挑拣所需提交，再用 `codex_cleanup_worktree` 清理工作树。传 `delete_branch: true` 可一并请求删除任务分支。
+
+### 运行选项
+
+| 选项 | 行为 |
+| --- | --- |
+| `sandbox` | 讨论固定只读。派发和实施续接可选 `read-only`、`workspace-write` 或 `danger-full-access`。新派发及讨论转实施默认全权限，后续实施沿用上一轮配置，除非显式指定。 |
+| `model`、`reasoning_effort` | 三个后台工具均可指定。编排技能会参考本机 Codex 模型缓存。续接可沿用原会话的设置。 |
+| `fast_mode` | 三个后台工具均可按轮覆盖。Antigravity App 显示 agy2codex 输入框控件时，也可在控件里切换。 |
+| `request_key` | 去除首尾空白后为 1 至 128 字符。同一提交因传输问题重试时复用原键，任务完成后可取回原结果并看到 `idempotent_replay: true`。新请求使用新键。 |
+
+> [!IMPORTANT]
+> 全权限模式以当前系统用户权限运行。Git 工作树隔离分支和工作目录，写入权限由沙箱决定。
+
+## 任务监控
+
+在 Antigravity App 打开 **agy2codex** 面板，可查看任务进度、讨论或实施阶段、沙箱、模型、用量和失败原因，也可取消任务或填写反馈。面板默认显示简体中文，可用 **EN** / **中文** 切换。Antigravity CLI 用户可在安装时加 `--install-statusline`，把运行中的任务显示在状态栏。
+
+在仓库根目录运行以下命令。macOS 和 Linux 将 `py -3` 换成 `python3`。
+
+| 命令 | 用途 |
+| --- | --- |
+| `py -3 scripts/watch.py` | 查看任务列表和进度。 |
+| `py -3 scripts/watch.py --follow TASK_ID` | 跟踪指定任务的事件。 |
+| `py -3 scripts/analytics.py summary` | 汇总历史运行数据。 |
+
+默认历史目录为 `~/.gemini/codex-castor/`。`tasks/<task_id>/` 保存规格、讨论、实施反馈、日志和报告。`telemetry.jsonl`、`telemetry.csv` 和 `report.md` 汇总运行数据和反馈。安装的钩子会记录每轮结束后的首条用户回复。
+
+<details>
+<summary>MCP 工具速查</summary>
+
+| 工具 | 用途 |
+| --- | --- |
+| `codex_discuss` | 用项目绝对路径 `workdir` 和 `message` 或 `message_file` 发起只读讨论，后续可传原 `task_id`。 |
+| `codex_dispatch` | 用 `workdir` 和 `spec` 或 `spec_file` 派发独立任务。 |
+| `codex_resume` | 用 `task_id` 和 `feedback` 或 `feedback_file` 从讨论转实施，或继续原实施任务。 |
+| `codex_status` | 按 `task_id` 单次查询任务，省略时列出近期任务。 |
+| `codex_cancel` | 按 `task_id` 停止运行中的任务。 |
+| `codex_feedback` | 按 `task_id` 记录评分、验收结果和备注，可用 `round` 指定轮次。 |
+| `codex_cleanup_worktree` | 按 `task_id` 清理托管 Git 工作树。 |
+| `codex_monitor` | 打开面板或获取任务和额度快照。 |
+
+</details>
+
+## 配置与排查
+
+| 环境变量 | 用途 |
+| --- | --- |
+| `CODEX_BIN` | 指定本地 Codex CLI。安装器也支持 `--codex-bin`。 |
+| `CODEX_CASTOR_STATE_DIR` | 指定历史和状态目录。自定义时，服务、钩子和终端工具使用同一路径。 |
+| `CODEX_CASTOR_LANG` | 设置 `watch.py` 和 `statusline.py` 的语言，支持 `zh`（默认）和 `en`。两个脚本也支持 `--lang`。 |
+| `CODEX_CASTOR_DISABLE_COMPOSER_UI` | 设为 `1` 可关闭 Antigravity App 输入框旁的控件。 |
+
+- **预览安装。** 给安装命令加 `--dry-run`。
+- **连接异常。** 运行 `py -3 scripts/doctor.py` 检查安装，加 `--repo-only` 可检查仓库版本的服务和握手。
+- **任务失败。** 先在面板检查失败原因，或看工具结果中的 `report` 和 `git`，再按 `artifacts` 指向的位置查看日志。
+- **卸载。** 关闭 Antigravity 后运行 `py -3 scripts/install.py --uninstall`。默认保留历史和托管工作树。加 `--purge-state` 会删除默认状态目录及其中的文件。
+
+macOS 和 Linux 将上述命令的 `py -3` 换成 `python3`。自动化测试命令和客户端验收步骤见 [Windows 测试说明](docs/windows-testing.md)。

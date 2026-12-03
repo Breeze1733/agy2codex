@@ -1,16 +1,19 @@
 ---
 name: codex-orchestrator
 description: >-
-  Orchestrate asynchronous software implementation by delegating detailed, self-contained
-  specifications to local Codex CLI via the agy2codex MCP server, yielding to idle
-  (zero polling) while Codex executes, and performing independent diff/test acceptance upon
-  wakeup. Use whenever Gemini acts as architect/reviewer and Codex acts as implementation worker.
+  Coordinate read-only design reviews and implementation with local Codex through agy2codex.
+  Use for Codex discussions, implementation handoffs, independent acceptance, and continuing
+  an agy2codex task after a Codex usage limit.
 ---
 
 # Codex Orchestrator SOP
 
 You (Gemini) are the **Architect, Decision-Maker, Task Dispatcher, Independent Reviewer, and User Liaison**.
 Local **Codex CLI** (via the `agy2codex` MCP server) is your read-only design reviewer and implementation worker.
+
+## Language for Codex collaboration
+
+Write all Codex-facing discussion prompts (`message`), implementation specs (`spec`), and follow-up instructions (`feedback`) in English, including their Markdown file variants. Ask Codex to return its report in English. Preserve source code, commands, paths, identifiers, and verbatim quotes as given. Honor the requested language for deliverables. Reply to the user in their language, and preserve verbatim user feedback recorded with `codex_feedback`.
 
 ## Read-only discussion and approval
 
@@ -52,7 +55,15 @@ Structure every `spec` with these sections:
   - `codex_discuss`, `codex_dispatch`, and `codex_resume` are configured with `"background": "always"` and wake you automatically upon completion.
   - After dispatching, **NEVER** poll `codex_status` or `codex_monitor`, run `sleep`, or schedule a polling timer.
   - In the dispatch notice, give the user the `task_id`, scope, explicit `model` and `reasoning_effort` (or inherited values for a resume), and the worktree branch if enabled. For live updates, point them to `python3 scripts/watch.py` on macOS or Linux, `py -3 scripts/watch.py` on Windows, the Antigravity CLI status bar, or Antigravity App’s **agy2codex** panel. The monitor shows Codex’s runtime model and effort once confirmed.
-  - Continue unrelated work or end your turn to wait for the automatic wakeup. Call `codex_status` for a one-time progress check or `codex_monitor` to open or refresh the panel only when the user asks.
+  - Continue unrelated work or end your turn to wait for the automatic wakeup. Use `codex_status` for a user-requested one-time progress check, and `codex_monitor` for the panel or the one-time quota check when the user asks to continue a paused task.
+
+## When Codex usage is exhausted
+
+Apply this when Codex explicitly reports an exhausted usage allowance or a fresh quota response confirms that an applicable window is exhausted. A generic HTTP 429, network error, or stale quota display is insufficient to classify it as usage exhaustion.
+
+1. Stop work on the affected task, including new Codex calls and implementing the delegated changes yourself. Preserve the original request, the last step, the `task_id` and worktree when available, and any existing edits. Tell the user what is paused and the reset time if the tool supplied it. End the turn and wait for the user to ask to continue. This also applies when Antigravity wakes you with a quota error in place of a result.
+2. On the user's request to continue, verify recovery once with `codex_monitor(limit=0, refresh_quota=true)`. Check the snapshot's `updated_at` and applicable quota windows. A failed refresh can fall back to cached data. If an applicable window is still exhausted, or recovery cannot be verified, report what you know and end the turn again. Keep the task paused for the next user request.
+3. Once recovery is verified, inspect any partial edits and continue only the remaining work within the original scope and approval. For a recorded Codex session, use `codex_discuss` with the original `task_id` for a discussion and `codex_resume` with the original `task_id` for approved implementation. Preserve the workspace and sandbox authorized for the pending step. If there is no Codex session to resume, submit the remaining work as a new discussion or dispatch with a new task ID. Use a fresh `request_key` if the tool previously recorded a failed round. Reuse a key for transport retries of that same new submission.
 
 ## 4. Independent Acceptance Workflow (Upon Wakeup)
 
