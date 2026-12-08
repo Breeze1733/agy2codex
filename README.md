@@ -1,8 +1,8 @@
 # agy2codex
 
-## 为什么做 agy2codex
+## Why
 
-Gemini 比较会讲人话，想法丰富也多，但是幻觉很重。GPT 挺细心的，可惜防御性太强，乃全自动叠加机。所以搭建 `agy2codex`，让 Antigravity 里的 Gemini 和本地 Codex 先聊聊方案，拿实际代码核对各自的判断。Codex 接着刚才的讨论动手，Gemini 再自己看改动、跑测试，回来讲清楚做成了什么，还有哪些地方要收尾。项目基于 [Codex Castor](https://github.com/JAY201368/codex-castor)个性化适配修改。
+Gemini 比较会讲人话，想法丰富也多，可惜幻觉很重。GPT 江湖人称全自动叠加机，做事仔细但防御性实在太强。所以搭建 `agy2codex`，让 Antigravity 里的 Gemini 和本地 Codex 先聊聊方案，拿实际代码核对各自的判断。Codex 接着刚才的讨论动手，Gemini 再自己看改动、跑测试，回来讲清楚做成了什么，还有哪些地方要收尾。项目是基于 [Codex Castor](https://github.com/JAY201368/codex-castor) 进行个性化适配修改。
 
 [快速开始](#快速开始) · [在 Antigravity 中使用](#在-antigravity-中使用) · [任务监控](#任务监控) · [配置与排查](#配置与排查)
 
@@ -65,14 +65,19 @@ Codex 确认额度耗尽时，Gemini 会暂停当前协作，保留任务编号�
 
 方案已定且需要独立会话或工作树时，用 `codex_dispatch` 提交包含背景、范围和验收命令的完整规格。单任务默认在指定目录运行。同一仓库并行实施时，为每项任务设置 `use_worktree: true`，从 `base_ref`（默认 `HEAD`）创建独立工作树和 `codex/<task_id>` 分支。
 
+直接在项目目录运行时，`git.diff_stat` 从任务开始时记录的提交计算，涵盖 Codex 在任务中已提交的改动。
+
 验收后先合并或挑拣所需提交，再用 `codex_cleanup_worktree` 清理工作树。传 `delete_branch: true` 可一并请求删除任务分支。
 
 ### 运行选项
 
+在 Antigravity 输入框的 agy2codex 控件中可以设置默认权限。设置保存在状态目录的 `settings.json` 中，初始值为 `full_access`。新派发和讨论转实施使用默认权限，已开始的实施任务续接时沿用上一轮权限。任务详情会显示实际使用的策略及其来源。
+
 | 选项 | 行为 |
 | --- | --- |
-| `sandbox` | 讨论固定只读。派发和实施续接可选 `read-only`、`workspace-write` 或 `danger-full-access`。新派发及讨论转实施默认全权限，后续实施沿用上一轮配置，除非显式指定。 |
-| `model`、`reasoning_effort` | 三个后台工具均可指定。编排技能会参考本机 Codex 模型缓存。续接可沿用原会话的设置。 |
+| `permission_mode` | 派发或实施续接可按轮选择 `full_access`（全权限）、`approve_for_me`（工作区写入，自动审查提权请求）、`workspace_write`（工作区写入）、`read_only`（只读）。讨论固定只读。 |
+| `sandbox` | 继续支持 `read-only`、`workspace-write` 和 `danger-full-access`。每轮可传 `sandbox` 或 `permission_mode` 中的一项。 |
+| `model`、`reasoning_effort` | 三个后台工具均可指定。编排技能会参考本机 Codex 模型缓存。续接分别沿用上一轮实际使用的模型和推理强度。可单独覆盖任一项。 |
 | `fast_mode` | 三个后台工具均可按轮覆盖。Antigravity App 显示 agy2codex 输入框控件时，也可在控件里切换。 |
 | `request_key` | 去除首尾空白后为 1 至 128 字符。同一提交因传输问题重试时复用原键，任务完成后可取回原结果并看到 `idempotent_replay: true`。新请求使用新键。 |
 

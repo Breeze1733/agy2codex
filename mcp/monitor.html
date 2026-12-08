@@ -336,7 +336,8 @@ const I18N = {
     running: "运行中", starting: "启动中", completed: "已完成", failed: "失败",
     cancelled: "已取消", interrupted: "已中断", unknown: "未知", info: "信息", idle: "空闲", launching: "正在启动",
     accepted: "已采纳", partial: "部分采纳", rework: "需返工", rejected: "已拒绝", abandoned: "已放弃",
-    dispatch: "派发", resume: "续接", discuss: "讨论", sandbox: "沙箱模式",
+    dispatch: "派发", resume: "续接", discuss: "讨论", sandbox: "沙箱模式", permissions: "权限策略",
+    approve_for_me: "代为审批", discussionSource: "固定只读",
     "read-only": "只读", "workspace-write": "工作区写入", "danger-full-access": "全权限",
     analysis: "核心分析", questions: "待确认问题", recommendations: "建议修订", risks: "风险与边界",
     needs_input: "待确认", blocked: "受阻",
@@ -404,7 +405,8 @@ const I18N = {
     running: "Running", starting: "Starting", completed: "Completed", failed: "Failed",
     cancelled: "Cancelled", interrupted: "Interrupted", unknown: "Unknown", info: "Info", idle: "Idle", launching: "launching",
     accepted: "Accepted", partial: "Partial", rework: "Rework", rejected: "Rejected", abandoned: "Abandoned",
-    dispatch: "Dispatch", resume: "Resume", discuss: "Discuss", sandbox: "Sandbox",
+    dispatch: "Dispatch", resume: "Resume", discuss: "Discuss", sandbox: "Sandbox", permissions: "Permissions",
+    approve_for_me: "Approve for me", discussionSource: "Fixed read-only",
     "read-only": "Read-only", "workspace-write": "Workspace write", "danger-full-access": "Full access",
     analysis: "Analysis", questions: "Questions", recommendations: "Recommendations", risks: "Risks",
     needs_input: "Needs input", blocked: "Blocked",
@@ -795,7 +797,7 @@ function sourceLabel(source) {
   const keys = {runtime_rollout: "runtimeSource", config_toml: "configSource", request_override: "overrideSource",
     requested: "overrideSource", user_config: "configSource", project_config: "configSource",
     override: "overrideSource", config: "configSource", previous_round: "previousRoundSource",
-    castor_settings: "settingsSource"};
+    castor_settings: "settingsSource", discussion: "discussionSource"};
   if (Object.hasOwn(keys, source)) return t(keys[source]);
   return locale === "zh" ? t("unknown") : source || "unknown";
 }
@@ -1475,6 +1477,13 @@ function configuration(c) {
     const source = c.service_tier_source;
     pair(t("serviceTier"), source && (fastMode(c) || effective.toLowerCase() !== "default") ? `${tier} (${sourceLabel(source)})` : tier);
   }
+  const mode = c.effective_permission_mode || c.permission_mode;
+  if (mode) {
+    const label = t(({ full_access: "danger-full-access", workspace_write: "workspace-write",
+      read_only: "read-only" })[mode] || mode);
+    const source = c.permission_mode_source;
+    pair(t("permissions"), source ? `${label} (${sourceLabel(source)})` : label);
+  }
   const workspace = node("div");
   const dir = c.effective_workdir || c.requested_workdir || c.workdir || "";
   workspace.append(c.project || dir.split(/[\\/]/).filter(Boolean).pop() || "—", node("div", "muted mono", dir));
@@ -1839,7 +1848,8 @@ function renderDetail(task) {
   const c = detail?.config || task;
   const rt = detail?.runtime || task;
   detailSection("configuration", [c.task_id, c.session_id, c.effective_model, c.effective_reasoning_effort,
-    c.effective_service_tier, c.fast_mode, c.service_tier_source, detail?.config],
+    c.effective_service_tier, c.fast_mode, c.service_tier_source,
+    c.effective_permission_mode, c.permission_mode, c.permission_mode_source, detail?.config],
     () => configuration(c));
   detailSection("runtime", [rt, live(task) && task.receivedAt], () => runtimePanel(task, rt));
   detailSection("prompt", promptKey, promptPanel);
@@ -2258,7 +2268,7 @@ if (preview) {
 } else {
   render();
   post({id: 1, method: "ui/initialize", params: {
-    appInfo: {name: "agy2codex-monitor", version: "1.2.0"},
+    appInfo: {name: "agy2codex-monitor", version: "1.3.0"},
     appCapabilities: {availableDisplayModes: ["inline"]}, protocolVersion: protocol,
   }});
 }

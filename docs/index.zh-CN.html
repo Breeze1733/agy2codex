@@ -209,7 +209,7 @@
               <text class="type" x="330" y="501">events-r1.jsonl · report-r1.json · git diff --stat</text>
             </g>
           </svg>
-          <figcaption>MCP 服务端在后台启动 <code>codex exec</code> 或 <code>codex exec resume</code>（传入 <code>--json</code>、<code>--output-schema report.schema.json</code> 与全权限参数），实时把事件流落盘；任务结束后返回结构化报告、Git 摘要与日志路径，触发 Antigravity 自动唤醒 Gemini。</figcaption>
+          <figcaption>MCP 服务端在后台启动 <code>codex exec</code> 或 <code>codex exec resume</code>（传入 <code>--json</code>、本轮的输出格式和选定的权限策略），实时把事件流落盘；任务结束后返回结构化报告、Git 摘要与日志路径，触发 Antigravity 自动唤醒 Gemini。</figcaption>
         </figure>
         <div class="duties">
           <article><h3>架构师 · Gemini</h3><p>阅读仓库、厘清设计并撰写 <code>spec.md</code>；任务完成后独立审查真实的 <code>git diff</code> 并重新运行验收测试。</p></article>
@@ -300,6 +300,7 @@
                   <tr><th scope="row"><code>task_id</code></th><td>可选，任务唯一标识；省略时由服务端自动生成。</td></tr>
                   <tr><th scope="row"><code>use_worktree / base_ref</code></th><td>是否创建独立 Git worktree（默认 false）及其基准引用（默认 HEAD）。</td></tr>
                   <tr><th scope="row"><code>model / reasoning_effort</code></th><td>工具层面可选。编排技能会从实时更新的 <code>~/.codex/models_cache.json</code> 显式选择模型和推理强度。</td></tr>
+                  <tr><th scope="row"><code>permission_mode</code></th><td>可按轮覆盖权限策略。新任务默认使用输入框控件的设置。</td></tr>
                   <tr><th scope="row"><code>extra_writable_dirs</code></th><td>可选，透传给 Codex --add-dir 的额外可写目录。</td></tr>
                 </tbody>
               </table>
@@ -361,7 +362,8 @@
                   <tr><th scope="row"><code>task_id</code></th><td>复用先前任务的会话 ID 与工作目录。</td></tr>
                   <tr><th scope="row"><code>session_id / workdir</code></th><td>省略 task_id 时，显式指定会话 ID 与工作目录。</td></tr>
                   <tr><th scope="row"><code>feedback / feedback_file</code></th><td>具体的修改意见正文，或 Markdown 反馈文件路径（二选一）。</td></tr>
-                  <tr><th scope="row"><code>model / reasoning_effort</code></th><td>可选，临时覆盖 Codex 模型与推理强度。</td></tr>
+                  <tr><th scope="row"><code>model / reasoning_effort</code></th><td>分别沿用上一轮的有效值，可单独覆盖。</td></tr>
+                  <tr><th scope="row"><code>permission_mode</code></th><td>可按轮覆盖权限策略。实施续接默认沿用上一轮。</td></tr>
                 </tbody>
               </table>
               <div>
@@ -721,8 +723,8 @@ py -3 scripts/install.py</code></pre>
         </ol>
         <p class="sr-only" aria-live="polite" data-copy-status></p>
         <aside class="security" aria-labelledby="security-heading">
-          <h3 id="security-heading">完整权限与独立验收</h3>
-          <p>为了支持无人值守的自主实现，<code>codex_dispatch</code> 与 <code>codex_resume</code> 会向 Codex CLI 传入 <code>--dangerously-bypass-approvals-and-sandbox</code> 和 <code>--dangerously-bypass-hook-trust</code>，请仅在可信的本地开发工作区中使用。Git worktree 可以隔离文件改动与分支，但 Codex 仍以当前系统用户权限运行；合并代码前，请由架构师独立审查 <code>git diff</code> 并运行测试。</p>
+          <h3 id="security-heading">权限策略与独立验收</h3>
+          <p>在 agy2codex 输入框控件中选择全权限（<code>full_access</code>）、代为审批（<code>approve_for_me</code>）、工作区写入（<code>workspace_write</code>）或只读（<code>read_only</code>）。派发或续接可用 <code>permission_mode</code> 或已有的 <code>sandbox</code> 覆盖当轮权限。讨论固定只读。合并前请独立检查改动并运行测试。</p>
         </aside>
       </section>
     </main>

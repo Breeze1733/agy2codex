@@ -207,7 +207,7 @@
               <text class="type" x="330" y="501">events-r1.jsonl · report-r1.json · git diff --stat</text>
             </g>
           </svg>
-          <figcaption>The server runs <code>codex exec</code> or <code>codex exec resume</code> with <code>--json</code>, <code>--output-schema report.schema.json</code>, and <code>--dangerously-bypass-approvals-and-sandbox</code>. Events stream to disk. The tool returns the report, Git summary, and artifact paths, triggering Antigravity’s wakeup.</figcaption>
+          <figcaption>The server runs <code>codex exec</code> or <code>codex exec resume</code> with <code>--json</code>, the round’s output schema, and the selected permission policy. Events stream to disk. The tool returns the report, Git summary, and artifact paths, triggering Antigravity’s wakeup.</figcaption>
         </figure>
         <div class="duties">
           <article><h3>The Architect · Gemini</h3><p>Read the repository, clarify the design, write <code>spec.md</code>, review the real <code>git diff</code>, and run the acceptance checks independently.</p></article>
@@ -298,6 +298,7 @@
                   <tr><th scope="row"><code>task_id</code></th><td>Optional unique ID. The server generates one when omitted.</td></tr>
                   <tr><th scope="row"><code>use_worktree / base_ref</code></th><td>Create a managed worktree and select its base. Defaults: false and HEAD.</td></tr>
                   <tr><th scope="row"><code>model / reasoning_effort</code></th><td>Optional overrides at the tool level. The orchestrator skill selects both explicitly from the live <code>~/.codex/models_cache.json</code>.</td></tr>
+                  <tr><th scope="row"><code>permission_mode</code></th><td>Optional permission policy override. New tasks use the composer setting by default.</td></tr>
                   <tr><th scope="row"><code>extra_writable_dirs</code></th><td>Optional paths passed through via --add-dir.</td></tr>
                 </tbody>
               </table>
@@ -359,7 +360,8 @@
                   <tr><th scope="row"><code>task_id</code></th><td>Reuse the session and working directory from an earlier task.</td></tr>
                   <tr><th scope="row"><code>session_id / workdir</code></th><td>Supply both when resuming without a task ID.</td></tr>
                   <tr><th scope="row"><code>feedback / feedback_file</code></th><td>Provide actionable feedback or the path to a Markdown feedback file.</td></tr>
-                  <tr><th scope="row"><code>model / reasoning_effort</code></th><td>Optional Codex model and reasoning overrides.</td></tr>
+                  <tr><th scope="row"><code>model / reasoning_effort</code></th><td>Each field inherits the previous round’s effective value when omitted and can be overridden independently.</td></tr>
+                  <tr><th scope="row"><code>permission_mode</code></th><td>Optional permission policy override. Implementation rounds inherit the previous policy.</td></tr>
                 </tbody>
               </table>
               <div>
@@ -719,8 +721,8 @@ py -3 scripts/install.py</code></pre>
         </ol>
         <p class="sr-only" aria-live="polite" data-copy-status></p>
         <aside class="security" aria-labelledby="security-heading">
-          <h3 id="security-heading">Full permissions &amp; independent review</h3>
-          <p>Dispatch and resume both pass <code>--dangerously-bypass-approvals-and-sandbox</code> and <code>--dangerously-bypass-hook-trust</code> for unattended execution. Use agy2codex in trusted local developer workspaces. Git worktrees separate checkouts while Codex retains your local user permissions. Inspect the diff and run checks independently before merging.</p>
+          <h3 id="security-heading">Permission policies &amp; independent review</h3>
+          <p>Choose <code>full_access</code>, <code>approve_for_me</code>, <code>workspace_write</code>, or <code>read_only</code> from the agy2codex composer widget. For a dispatch or resume, pass either <code>permission_mode</code> or the existing <code>sandbox</code> option to override the policy for that round. Discussion always runs read-only. Inspect the diff and run checks independently before merging.</p>
         </aside>
       </section>
     </main>

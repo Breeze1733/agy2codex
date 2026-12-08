@@ -1,11 +1,13 @@
-"""Exercise the composer bridge against a local HTTP and WebSocket CDP fixture."""
+"""Exercise the composer bridge and the injected widget."""
 
 import base64
 import hashlib
 import json
 import os
 import queue
+import shutil
 import struct
+import subprocess
 import sys
 import tempfile
 import threading
@@ -15,8 +17,232 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
+from platform_fixture import run_node_fixture
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "mcp"))
 import composer_bridge as bridge
+
+
+class ComposerWidgetTests(unittest.TestCase):
+    widget = Path(bridge.__file__).with_name("composer_widget.js")
+
+    def test_widget_inherits_native_font(self):
+        source = self.widget.read_text(encoding="utf-8")
+        self.assertIn("font-family: inherit;", source)
+        self.assertNotIn("Google Sans", source)
+        self.assertNotIn("--cc-sans", source)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is required for widget syntax verification")
+    def test_widget_syntax(self):
+        result = subprocess.run(["node", "--check", self.widget], capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is required for widget interaction verification")
+    def test_trigger_tooltip_lifecycle(self):
+        script = """
+const assert = require("node:assert/strict");
+
+class Element extends EventTarget {
+  children = [];
+  dataset = {};
+  style = {};
+  attributes = {};
+  classList = { contains: () => false };
+  offsetWidth = 200;
+  offsetHeight = 28;
+  rect = { left: 250, top: 300, bottom: 328, width: 28 };
+
+  setAttribute(name, value) { this.attributes[name] = value; }
+  removeAttribute(name) { delete this.attributes[name]; }
+  getBoundingClientRect() { return this.rect; }
+  get isConnected() { return this === root || Boolean(this.parentElement?.isConnected); }
+  get childElementCount() { return this.children.length; }
+  get nextElementSibling() {
+    const siblings = this.parentElement?.children;
+    return siblings?.[siblings.indexOf(this) + 1];
+  }
+  after(element) {
+    element.remove();
+    const parent = this.parentElement;
+    parent.children.splice(parent.children.indexOf(this) + 1, 0, element);
+    element.parentElement = parent;
+  }
+  append(...elements) {
+    for (const element of elements) {
+      element.remove();
+      this.children.push(element);
+      element.parentElement = this;
+    }
+  }
+  remove() {
+    const parent = this.parentElement;
+    if (!parent) return;
+    parent.children.splice(parent.children.indexOf(this), 1);
+    this.parentElement = null;
+  }
+  matches(selector) { return selector === ":focus-visible" && this.focusVisible; }
+  contains(element) { return element === this || this.children.some(child => child.contains(element)); }
+}
+
+const root = new Element();
+root.clientWidth = 800;
+root.clientHeight = 600;
+const head = new Element();
+const body = new Element();
+const card = new Element();
+const model = new Element();
+root.append(head, body);
+body.append(card);
+card.append(model);
+model.closest = () => card;
+
+let now = 0;
+let sequence = 0;
+const timers = new Map();
+const requests = [];
+let language = "en";
+function tick(ms) {
+  const end = now + ms;
+  for (const [id, timer] of [...timers].sort((a, b) => a[1].at - b[1].at)) {
+    if (timer.at > end || !timers.delete(id)) continue;
+    now = timer.at;
+    timer.run();
+  }
+  now = end;
+}
+
+Object.assign(globalThis, {
+  document: Object.assign(new EventTarget(), {
+    documentElement: root, head, body,
+    createElement: () => new Element(),
+    createElementNS: () => new Element(),
+    querySelectorAll: () => model.isConnected ? [model] : [],
+  }),
+  window: new EventTarget(),
+  localStorage: { getItem: () => language },
+  matchMedia: () => new EventTarget(),
+  getComputedStyle: () => ({ display: "flex", flexDirection: "row", colorScheme: "light" }),
+  MutationObserver: class { observe() {} disconnect() {} },
+  setTimeout(run, delay) {
+    timers.set(++sequence, { run, at: now + delay });
+    return sequence;
+  },
+  clearTimeout: id => timers.delete(id),
+  requestAnimationFrame: run => setTimeout(run, 16),
+  cancelAnimationFrame: id => clearTimeout(id),
+  __codexCastorHost(payload) { requests.push(JSON.parse(payload)); },
+});
+require(process.argv[2]);
+
+const widget = globalThis.__codexCastorWidget;
+let button = model.nextElementSibling.children[0];
+const tooltipId = "codex-castor-composer-tooltip";
+const tooltip = () => body.children.find(child => child.id === tooltipId);
+const fire = (target, type, props) => target.dispatchEvent(Object.assign(new Event(type), props));
+function assertHidden() {
+  assert.equal(tooltip(), undefined);
+  assert.equal(button.attributes["aria-describedby"], undefined);
+}
+
+assert.equal(button.title, undefined);
+assert.equal(button.attributes.title, undefined);
+const summary = "agy2codex · Fast OFF · Full access";
+assert.equal(button.attributes["aria-label"], summary);
+fire(button, "pointerenter");
+tick(149);
+assertHidden();
+tick(1);
+const pill = tooltip();
+assert.equal(pill.textContent, summary);
+assert.equal(pill.attributes.role, "tooltip");
+assert.equal(button.attributes["aria-describedby"], tooltipId);
+assert.equal(pill.dataset.open, "true");
+assert.equal(pill.style.left, "164px");
+assert.equal(pill.style.top, "264px");
+
+widget.onHostState({ settings: { fast_mode: true, permission_mode: "read_only" } });
+assert.equal(pill.textContent, "agy2codex · Fast ON · Read only");
+button.rect = { left: 2, top: 10, bottom: 38, width: 28 };
+fire(window, "scroll");
+assert.equal(pill.style.left, "8px");
+assert.equal(pill.style.top, "46px");
+root.dataset.theme = "dark";
+fire(window, "resize");
+tick(16);
+assert.equal(pill.dataset.ccTheme, "dark");
+
+fire(button, "pointerleave");
+assertHidden();
+assert.equal(pill.dataset.open, "false");
+fire(button, "pointerenter");
+fire(button, "pointerleave");
+tick(150);
+assertHidden();
+
+fire(button, "focus");
+assertHidden();
+button.focusVisible = true;
+fire(button, "focus");
+assert.equal(tooltip(), pill);
+fire(button, "blur");
+assertHidden();
+fire(button, "focus");
+fire(button, "pointerdown");
+assertHidden();
+fire(button, "focus");
+fire(document, "keydown", { key: "Escape" });
+assertHidden();
+
+fire(button, "focus");
+fire(button, "click", { detail: 1 });
+assertHidden();
+assert.equal(button.attributes["aria-expanded"], "true");
+const portal = body.children.find(child => child.id === "codex-castor-composer-popover");
+const permissions = portal.children.find(child => child.dataset.testid === "codex-castor-permissions");
+const [fullAccess, autoReview, workspaceWrite, readOnly] = permissions.children;
+assert.equal(permissions.attributes["aria-label"], "Permissions");
+assert.equal(readOnly.attributes["aria-checked"], "true");
+language = "zh";
+fire(window, "storage", { key: "codex-castor-lang" });
+assert.equal(permissions.attributes["aria-label"], "权限策略");
+assert.equal(autoReview.children[0].children[0].textContent, "代为审批");
+fire(autoReview, "click");
+assert.deepEqual(requests.at(-1).params, { permission_mode: "approve_for_me" });
+assert.equal(requests.at(-1).method, "set_permission_mode");
+assert.equal(autoReview.attributes["aria-checked"], "true");
+assert.equal(workspaceWrite.attributes["aria-disabled"], "true");
+assert.equal(fullAccess.tabIndex, -1);
+fire(button, "pointerenter");
+fire(button, "focus");
+tick(150);
+assertHidden();
+fire(document, "keydown", { key: "Escape" });
+assert.equal(button.attributes["aria-expanded"], "false");
+
+fire(button, "focus");
+assert.equal(tooltip(), pill);
+model.remove();
+fire(window, "resize");
+tick(16);
+assertHidden();
+assert.equal(button.isConnected, false);
+card.append(model);
+fire(window, "resize");
+tick(16);
+button = model.nextElementSibling.children[0];
+
+fire(button, "pointerenter");
+tick(150);
+assert.equal(tooltip(), pill);
+widget.dispose();
+assertHidden();
+assert.equal(pill.dataset.open, "false");
+fire(button, "pointerenter");
+tick(150);
+assertHidden();
+"""
+        result = run_node_fixture(script, self.widget)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 def server_frame(opcode, payload, final=True):
@@ -202,7 +428,7 @@ class LocalCdpTests(unittest.TestCase):
         path = Path(directory.name) / "DevToolsActivePort"
         widget = path.with_name("composer_widget.js")
         widget.write_text("globalThis.__fixtureLoaded = true;", encoding="utf-8")
-        state = {"settings": {"fast_mode": False}, "quota": None}
+        state = {"settings": {"fast_mode": False, "permission_mode": "full_access"}, "quota": None}
         refreshing = threading.Event()
         release = threading.Event()
         self.addCleanup(release.set)
@@ -217,8 +443,11 @@ class LocalCdpTests(unittest.TestCase):
         def fast(enabled):
             state["settings"]["fast_mode"] = enabled
 
+        def permission(mode):
+            state["settings"]["permission_mode"] = mode
+
         log = mock.Mock()
-        composer = bridge.ComposerBridge(lambda: state, refresh, fast, widget_path=widget,
+        composer = bridge.ComposerBridge(lambda: state, refresh, fast, set_permission_mode=permission, widget_path=widget,
                                          port_file=path, log=log, poll_interval=0.03)
         composer.start()
         self.addCleanup(composer.stop)
@@ -231,7 +460,7 @@ class LocalCdpTests(unittest.TestCase):
         install = self.await_request("Page.addScriptToEvaluateOnNewDocument")["params"]
         self.assertEqual(install["worldName"], bridge.WORLD)
         self.assertIn(self.origin, install["source"])
-        self.assertIn('globalThis.__codexCastorInitialState = {"settings": {"fast_mode": false}, "quota": null}', install["source"])
+        self.assertIn(f"globalThis.__codexCastorInitialState = {json.dumps(state)}", install["source"])
         evaluate = self.await_request("Runtime.evaluate", "__fixtureLoaded")["params"]
         self.assertEqual(evaluate, {"expression": install["source"], "contextId": 7})
         self.await_request("Runtime.evaluate", "onHostState")
@@ -259,6 +488,25 @@ class LocalCdpTests(unittest.TestCase):
             self.assertEqual(params["contextId"], 19)
             self.assertIn('"fast_mode": true', params["expression"])
 
+        for invalid in (None, [], {"permission_mode": 1}, {"permission_mode": "  "}):
+            with self.subTest(params=invalid):
+                channel.binding({"id": "invalid-permission", "method": "set_permission_mode", "params": invalid},
+                                context=19)
+                reply = self.await_request("Runtime.evaluate", 'onHostReply("invalid-permission", false')
+                self.assertIn("permission_mode must be a non-empty string", reply["params"]["expression"])
+        self.assertEqual(state["settings"]["permission_mode"], "full_access")
+        channel.binding({"id": "permission", "method": "set_permission_mode",
+                         "params": {"permission_mode": "read_only"}}, context=19)
+        updated = {}
+        for _ in range(2):
+            params = self.await_request("Runtime.evaluate")["params"]
+            updated["reply" if "onHostReply" in params["expression"] else "push"] = params
+        self.assertIn('onHostReply("permission", true', updated["reply"]["expression"])
+        for params in updated.values():
+            self.assertEqual(params["contextId"], 19)
+            self.assertIn('"permission_mode": "read_only"', params["expression"])
+            self.assertIn('"fast_mode": true', params["expression"])
+
         release.set()
         reply = self.await_request("Runtime.evaluate", 'onHostReply("refresh", true')
         self.assertIn('"remaining_percent": 50', reply["params"]["expression"])
@@ -271,3 +519,17 @@ class LocalCdpTests(unittest.TestCase):
         self.await_request("Runtime.evaluate", "__fixtureLoaded")
         composer.stop()
         log.assert_not_called()
+
+    def test_permission_rpc_without_callback(self):
+        composer = bridge.ComposerBridge(mock.Mock(), mock.Mock(), mock.Mock())
+        self.assertTrue(composer._workers.acquire(blocking=False))
+        with mock.patch.object(composer, "_evaluate") as evaluate:
+            composer._serve(mock.sentinel.client, 7, {
+                "id": "permission", "method": "set_permission_mode", "params": {"permission_mode": "read_only"},
+            })
+        client, context, expression = evaluate.call_args.args
+        self.assertEqual((client, context), (mock.sentinel.client, 7))
+        self.assertIn('onHostReply("permission", false', expression)
+        self.assertIn("Permission mode updates are not supported", expression)
+        composer.get_state.assert_not_called()
+        self.assertFalse(composer._state_changed.is_set())

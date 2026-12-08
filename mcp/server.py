@@ -27,7 +27,7 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Any, BinaryIO, Dict, Iterator, List, Optional, Tuple
 
-SERVER_VERSION = "1.2.0"
+SERVER_VERSION = "1.3.0"
 DEFAULT_PROTOCOL_VERSION = "2025-03-26"
 SUPPORTED_PROTOCOL_VERSIONS = ("2024-11-05", DEFAULT_PROTOCOL_VERSION, "2025-06-18", "2025-11-25")
 
@@ -49,7 +49,15 @@ else:
 SCHEMA_PATH = BASE_DIR / "report.schema.json"
 DISCUSS_SCHEMA_PATH = BASE_DIR / "discuss.schema.json"
 SANDBOX_MODES = ("danger-full-access", "workspace-write", "read-only")
-DEFAULT_DISPATCH_SANDBOX = "danger-full-access"
+PERMISSION_SANDBOX = {
+    "full_access": "danger-full-access",
+    "approve_for_me": "workspace-write",
+    "workspace_write": "workspace-write",
+    "read_only": "read-only",
+}
+SANDBOX_PERMISSION = {sandbox: mode for mode, sandbox in PERMISSION_SANDBOX.items() if mode != "approve_for_me"}
+DEFAULT_PERMISSION_MODE = "full_access"
+PERMISSION_FIELDS = ("permission_mode", "effective_permission_mode", "permission_mode_source")
 MONITOR_URI = "ui://codex-castor/monitor.html"
 MONITOR_MIME = "text/html;profile=mcp-app"
 MONITOR_HTML_PATH = Path(os.environ.get("CODEX_CASTOR_MONITOR_HTML", str(BASE_DIR / "monitor.html")))
@@ -171,6 +179,44 @@ def detect_git_root(workdir: Path) -> Optional[Path]:
     return None
 
 
+def detect_git_root_for_path(path: Path) -> Optional[Path]:
+    probe = path
+    while not probe.is_dir():
+        parent = probe.parent
+        if parent == probe:
+            return None
+        probe = parent
+    return detect_git_root(probe)
+
+
+def resolve_git_diff_base(root: Path) -> Optional[str]:
+    rc, commit, _ = run_git(["rev-parse", "--verify", "HEAD"], root)
+    if rc == 0 and commit:
+        return commit
+    rc, _, _ = run_git(["symbolic-ref", "--quiet", "HEAD"], root)
+    if rc != 0:
+        return None
+    rc, empty_tree, _ = run_git(["hash-object", "-t", "tree", "--stdin"], root)
+    return empty_tree if rc == 0 and empty_tree else None
+
+
+def update_direct_diff_base(meta: Dict[str, Any], workdir: Path) -> None:
+    root = detect_git_root(workdir)
+    base = meta.get("base_commit")
+    recorded = meta.get("base_root")
+    previous_root = Path(recorded) if recorded else None
+    if root and base and "base_root" not in meta:
+        previous_dir = Path(meta.get("effective_workdir") or workdir)
+        previous_root = detect_git_root_for_path(previous_dir) or root
+
+    meta["base_root"] = str(root) if root else None
+    if root and root == previous_root and base:
+        rc, _, _ = run_git(["rev-parse", "--verify", "--end-of-options", f"{base}^{{tree}}"], root)
+        if rc == 0:
+            return
+    meta["base_commit"] = resolve_git_diff_base(root) if root else None
+
+
 def codex_home_dir() -> Path:
     return Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")).expanduser()
 
@@ -191,18 +237,36 @@ def settings_path() -> Path:
 
 def load_settings() -> Dict[str, Any]:
     data = read_json_safe(settings_path()) or {}
-    return {"fast_mode": bool(data.get("fast_mode", False))}
+    mode = data.get("permission_mode")
+    return {
+        "fast_mode": bool(data.get("fast_mode", False)),
+        "permission_mode": mode if isinstance(mode, str) and mode in PERMISSION_SANDBOX else DEFAULT_PERMISSION_MODE,
+    }
 
 
 def save_settings(updates: Dict[str, Any]) -> Dict[str, Any]:
-    with SETTINGS_LOCK:
+    STATE_ROOT.mkdir(parents=True, exist_ok=True)
+    with SETTINGS_LOCK, file_lock(settings_path().with_suffix(".lock")):
         current = load_settings()
         if isinstance(updates.get("fast_mode"), bool):
             current["fast_mode"] = updates["fast_mode"]
+        mode = updates.get("permission_mode")
+        if isinstance(mode, str) and mode in PERMISSION_SANDBOX:
+            current["permission_mode"] = mode
         telemetry.write_meta(settings_path(), current)
     if bridge := COMPOSER_BRIDGE:
         bridge.broadcast_state()
     return current
+
+
+def validate_permission_mode(mode: Any) -> str:
+    if not isinstance(mode, str) or mode not in PERMISSION_SANDBOX:
+        raise ValueError(f"permission_mode must be one of: {', '.join(PERMISSION_SANDBOX)}")
+    return mode
+
+
+def set_composer_permission_mode(mode: str) -> Dict[str, Any]:
+    return save_settings({"permission_mode": validate_permission_mode(mode)})
 
 
 def format_quota_window_label(duration_mins: Optional[int], slot: str) -> str:
@@ -322,27 +386,27 @@ def resolve_config_defaults(workdir: Path) -> Dict[str, Optional[str]]:
 
 def set_round_model(
     meta: Dict[str, Any], args: Dict[str, Any], workdir: Path, cmd: List[str],
+    *, previous_settings: Optional[Dict[str, Any]] = None,
 ) -> None:
     meta.update(resolve_config_defaults(workdir))
+    previous_settings = previous_settings or {}
     for field in MODEL_FIELDS:
         override = nonempty_string(args.get(field))
+        value = override or nonempty_string(previous_settings.get(field))
         effective = f"effective_{field}"
         source = f"{field}_source"
         if override:
             meta[field] = override
-            meta[effective] = override
-            meta[source] = "override"
-            if field == "model":
-                cmd.extend(["-m", override])
-            else:
-                cmd.extend(["-c", f"model_reasoning_effort={json.dumps(override, ensure_ascii=False)}"])
-        elif meta.get(effective) or meta.get(field):
-            # Older task metadata only records the last requested override.
-            meta[effective] = meta.get(effective) or meta[field]
-            if meta.get(source) not in ("runtime_rollout", "override"):
-                meta[source] = "previous_round"
         else:
             meta.setdefault(field, None)
+        if value:
+            meta[effective] = value
+            meta[source] = "override" if override else "previous_round"
+            if field == "model":
+                cmd.extend(["-m", value])
+            else:
+                cmd.extend(["-c", f"model_reasoning_effort={json.dumps(value, ensure_ascii=False)}"])
+        else:
             meta[effective] = meta[f"config_{field}"]
             meta[source] = meta[f"config_{field}_source"] or "unknown"
 
@@ -1193,7 +1257,7 @@ def execute_codex_round(
     notify_activity(meta, progress_token, event_count + 1)
 
     report = parse_report_file(report_path, last_agent_message)
-    base_commit = meta.get("worktree", {}).get("base_commit")
+    base_commit = (meta.get("worktree") or {}).get("base_commit") or meta.get("base_commit")
     git_summary = collect_git_summary(effective_workdir, base_commit=base_commit)
 
     stderr_tail = ""
@@ -1214,7 +1278,7 @@ def execute_codex_round(
         "duration_seconds": duration,
         "usage": meta.get("usage"),
         **{key: meta[key] for key in telemetry.TOTAL_FIELDS},
-        **{key: meta.get(key) for key in (*MODEL_RESULT_FIELDS, *SERVICE_TIER_FIELDS)},
+        **{key: meta.get(key) for key in (*MODEL_RESULT_FIELDS, *SERVICE_TIER_FIELDS, *PERMISSION_FIELDS)},
         "report": report,
         "git": git_summary,
         "artifacts": {
@@ -1233,16 +1297,15 @@ def execute_codex_round(
     return result_payload
 
 
-def normalize_sandbox(value, default=DEFAULT_DISPATCH_SANDBOX):
-    sandbox = default if value is None else value
-    if not isinstance(sandbox, str) or sandbox not in SANDBOX_MODES:
-        raise ValueError(f"sandbox must be one of {', '.join(SANDBOX_MODES)}")
-    return sandbox
-
-
-def sandbox_cli_flags(sandbox: str, *, is_resume: bool) -> List[str]:
-    if normalize_sandbox(sandbox) == "danger-full-access":
+def permission_cli_flags(mode: str, *, is_resume: bool) -> List[str]:
+    if mode == "full_access":
         return ["--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust"]
+    if mode == "approve_for_me":
+        if not is_resume:
+            return ["--approve-for-me"]
+        return ["-c", 'sandbox_mode="workspace-write"', "-c", 'approval_policy="on-request"',
+                "-c", 'approvals_reviewer="auto_review"']
+    sandbox = PERMISSION_SANDBOX[mode]
     flags = ["-c", f'sandbox_mode="{sandbox}"'] if is_resume else ["-s", sandbox]
     return [*flags, "-c", 'approval_policy="never"', "--dangerously-bypass-hook-trust"]
 
@@ -1313,6 +1376,8 @@ def recovered_result(entry, meta, task_dir):
                    workdir=meta.get("effective_workdir"),
                    artifacts={"task_dir": str(task_dir), "report_file": str(task_dir / f"report-r{number}.json")})
     source = record or meta
+    permission_record = entry if "permission_mode" in entry else source
+    payload.update({field: permission_record[field] for field in PERMISSION_FIELDS if field in permission_record})
     if "request_fingerprint" in source and source["request_fingerprint"] != entry["fingerprint"]:
         return dict(payload, status="failed", error="The reserved round was interrupted before launch.")
     if status in ("completed", "failed", "cancelled"):
@@ -1321,21 +1386,39 @@ def recovered_result(entry, meta, task_dir):
     return dict(payload, status="failed", error="The server stopped before the round finished.")
 
 
-def inherited_sandbox(meta):
-    last = (meta.get("rounds") or [{}])[-1]
-    if (meta.get("mode") or meta.get("round_kind") or last.get("kind")) == "discuss":
-        return DEFAULT_DISPATCH_SANDBOX
-    return meta.get("sandbox") or last.get("sandbox") or DEFAULT_DISPATCH_SANDBOX
+def default_round_permission(kind, meta, entry):
+    if entry:
+        if "default_permission_mode" in entry:
+            return entry["default_permission_mode"], entry["default_permission_source"]
+        # Requests reserved before permission policies stored the default sandbox.
+        return SANDBOX_PERMISSION[entry["default_sandbox"]], "castor_settings"
+    if kind == "resume" and meta:
+        last = (meta.get("rounds") or [{}])[-1]
+        if (meta.get("mode") or meta.get("round_kind") or last.get("kind")) != "discuss":
+            mode = meta.get("effective_permission_mode") or last.get("effective_permission_mode")
+            if mode in PERMISSION_SANDBOX:
+                return mode, "previous_round"
+            sandbox = meta.get("sandbox") or last.get("sandbox")
+            return SANDBOX_PERMISSION.get(sandbox, DEFAULT_PERMISSION_MODE), "previous_round"
+    return load_settings()["permission_mode"], "castor_settings"
 
 
-def round_sandbox(kind, args, default):
+def round_permission(kind, args, default):
     if kind == "discuss":
-        if "sandbox" in args or args.get("extra_writable_dirs"):
+        if "sandbox" in args or "permission_mode" in args or args.get("extra_writable_dirs"):
             raise ValueError("codex_discuss always runs in the read-only sandbox")
-        return "read-only"
-    if "sandbox" in args and args["sandbox"] is None:
-        raise ValueError("sandbox must be a string")
-    return normalize_sandbox(args.get("sandbox"), default)
+        return "read_only", "discussion"
+    mode = args.get("permission_mode")
+    if mode is not None:
+        if "sandbox" in args:
+            raise ValueError("Pass either permission_mode or sandbox")
+        return validate_permission_mode(mode), "override"
+    if "sandbox" in args:
+        sandbox = args["sandbox"]
+        if not isinstance(sandbox, str) or sandbox not in SANDBOX_MODES:
+            raise ValueError(f"sandbox must be one of {', '.join(SANDBOX_MODES)}")
+        return SANDBOX_PERMISSION[sandbox], "override"
+    return default
 
 
 def prepare_workspace(workdir, task_id, use_worktree, base_ref):
@@ -1407,10 +1490,13 @@ class RoundRequest:
             return sanitize_task_id(f"resume-{str(self.session_arg)[:8]}")
         return sanitize_task_id(self.task_arg)
 
-    def fingerprint(self, workdir, sandbox):
+    def fingerprint(self, workdir, permission_mode):
         identity = [self.tool, str(workdir) if workdir else None, self.task_arg, self.session_arg, self.prompt,
-                    self.args.get("model"), self.args.get("reasoning_effort"), self.fast, sandbox,
+                    self.args.get("model"), self.args.get("reasoning_effort"), self.fast, PERMISSION_SANDBOX[permission_mode],
                     self.use_worktree, self.base_ref, self.extra_dirs]
+        # Preserve fingerprints already stored for the three legacy sandbox modes.
+        if permission_mode == "approve_for_me":
+            identity.append(permission_mode)
         canonical = json.dumps(identity, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
@@ -1443,10 +1529,10 @@ def run_round(req_id, args, kind, progress_token):
                 task_dir = TASKS_ROOT / task_id
             meta = read_json_safe(task_dir / "meta.json") or {}
             # Resolve defaults against the original turn even after subsequent rounds or cleanup.
-            default = inherited_sandbox(meta) if kind == "resume" else DEFAULT_DISPATCH_SANDBOX
-            if entry:
-                default = entry.get("default_sandbox", default)
-            sandbox = round_sandbox(kind, args, default)
+            default = default_round_permission(kind, meta, entry)
+            permission = round_permission(kind, args, default)
+            mode, permission_source = permission
+            sandbox = PERMISSION_SANDBOX[mode]
             if sandbox == "read-only" and args.get("extra_writable_dirs"):
                 raise ValueError("extra_writable_dirs cannot be used with sandbox='read-only'")
             directory = args.get("workdir")
@@ -1454,7 +1540,7 @@ def run_round(req_id, args, kind, progress_token):
                 directory = (entry or {}).get("workdir") or meta.get("effective_workdir")
             workdir = Path(directory).expanduser().resolve() if isinstance(directory, str) and directory else None
             if key:
-                fingerprint = request.fingerprint(workdir, sandbox)
+                fingerprint = request.fingerprint(workdir, mode)
                 if entry and entry["fingerprint"] != fingerprint:
                     raise ValueError(f"request_key '{key}' was already used for a different request. Use a new request_key.")
                 if entry and isinstance(entry.get("payload"), dict) and entry["status"] != "running":
@@ -1486,13 +1572,15 @@ def run_round(req_id, args, kind, progress_token):
             if key:
                 now = utc_now_iso()
                 registry[key] = dict(fingerprint=fingerprint, tool=request.tool, task_id=task_id, round=number,
-                                     sandbox=sandbox, default_sandbox=default, workdir=str(workdir),
+                                     sandbox=sandbox, permission_mode=mode, effective_permission_mode=mode,
+                                     permission_mode_source=permission_source, default_permission_mode=default[0],
+                                     default_permission_source=default[1], workdir=str(workdir),
                                      status="running", created_at=now, updated_at=now, payload=None)
                 save_registry(registry)
 
         try:
             payload = launch_round(req_id, request, task_dir, meta, number, session_id, workdir,
-                                   sandbox, progress_token, fingerprint if key else None)
+                                   permission, progress_token, fingerprint if key else None)
         except Exception:
             if key:
                 with telemetry.transaction(STATE_ROOT):
@@ -1512,20 +1600,42 @@ def run_round(req_id, args, kind, progress_token):
         return payload, payload["status"] == "failed"
 
 
-def launch_round(req_id, request, task_dir, meta, number, session_id, workdir, sandbox, progress_token, fingerprint):
+def launch_round(req_id, request, task_dir, meta, number, session_id, workdir, permission, progress_token, fingerprint):
     kind, args = request.kind, request.args
+    previous_settings = {}
+    if session_id:
+        # Only rollout entries appended by this invocation confirm the current round.
+        rollout_start = rollout_start_position(session_id)
+        prior_runtime = (probe_rollout_runtime(session_id) or {}) if rollout_start else {}
+        previous_settings = {field: prior_runtime.get(field) for field in MODEL_FIELDS}
     if meta:
         previous = telemetry.reconstruct_task_record(task_dir, meta)
         meta.update(rounds=previous["rounds"], feedback=previous["feedback"])
-        if not args.get("task_id"):
-            meta.update(requested_workdir=str(workdir), effective_workdir=str(workdir))
+        if session_id == meta.get("session_id"):
+            last = (previous["rounds"] or [{}])[-1]
+            for field in MODEL_FIELDS:
+                previous_settings[field] = (
+                    nonempty_string(last.get(field))
+                    or nonempty_string(meta.get(f"effective_{field}"))
+                    or nonempty_string(meta.get(field))
+                    or previous_settings.get(field)
+                )
     else:
         requested_workdir = workdir
         workdir, worktree = prepare_workspace(workdir, task_dir.name, request.use_worktree, request.base_ref)
         meta = dict(task_id=task_dir.name, created_at=utc_now_iso(), requested_workdir=str(requested_workdir),
                     effective_workdir=str(workdir), worktree=worktree)
-    meta.update(mode="discuss" if kind == "discuss" else "implement", sandbox=sandbox,
-                round_kind=kind, session_id=session_id, request_fingerprint=fingerprint)
+    if session_id:
+        meta["_rollout_round_start"] = rollout_start
+        meta["_rollout_usage_baseline"] = prior_runtime.get("usage")
+    if not (meta.get("worktree") or {}).get("enabled"):
+        update_direct_diff_base(meta, workdir)
+    if not args.get("task_id") and session_id:
+        meta.update(requested_workdir=str(workdir), effective_workdir=str(workdir))
+    mode, permission_source = permission
+    meta.update(mode="discuss" if kind == "discuss" else "implement", round_kind=kind,
+                sandbox=PERMISSION_SANDBOX[mode], permission_mode=mode, effective_permission_mode=mode,
+                permission_mode_source=permission_source, session_id=session_id, request_fingerprint=fingerprint)
     if title := nonempty_string(args.get("title")):
         meta["title"] = title
     filename = {"dispatch": "spec.md", "discuss": f"discuss-r{number}.md", "resume": f"feedback-r{number}.md"}[kind]
@@ -1533,7 +1643,7 @@ def launch_round(req_id, request, task_dir, meta, number, session_id, workdir, s
     cmd = ["exec"]
     if session_id:
         cmd.append("resume")
-    cmd.extend(sandbox_cli_flags(sandbox, is_resume=bool(session_id)))
+    cmd.extend(permission_cli_flags(mode, is_resume=bool(session_id)))
     if session_id:
         cmd.append("--all")
     cmd.append("--skip-git-repo-check")
@@ -1541,16 +1651,12 @@ def launch_round(req_id, request, task_dir, meta, number, session_id, workdir, s
         cmd.extend(["-C", str(workdir)])
     schema = DISCUSS_SCHEMA_PATH if kind == "discuss" else SCHEMA_PATH
     cmd.extend(["--output-schema", str(schema), "-o", str(task_dir / f"report-r{number}.json"), "--json"])
-    set_round_model(meta, args, workdir, cmd)
+    set_round_model(meta, args, workdir, cmd, previous_settings=previous_settings)
     set_round_service_tier(meta, args, workdir, cmd)
     for directory in request.extra_dirs:
         cmd.extend(["--add-dir", directory])
     if session_id:
         cmd.append(session_id)
-        meta["_rollout_round_start"] = rollout_start_position(session_id)
-        meta["_rollout_usage_baseline"] = None
-        if meta["_rollout_round_start"]:
-            meta["_rollout_usage_baseline"] = (probe_rollout_runtime(session_id) or {}).get("usage")
     cmd.append("-")
     task_dir.mkdir(parents=True, exist_ok=number > 1)
     prompt_file.write_text(request.prompt, encoding="utf-8")
@@ -1698,6 +1804,7 @@ def build_task_summary(
     workspace = meta.get("requested_workdir") or (meta.get("worktree") or {}).get("repo_root") or meta.get("effective_workdir")
     fields = (
         "round", "session_id", "worktree", "model", "reasoning_effort", *MODEL_RESULT_FIELDS, *SERVICE_TIER_FIELDS,
+        *PERMISSION_FIELDS,
         "last_event", "event_count", "created_at", "round_started_at", "updated_at", "finished_at",
         "usage", "exit_code", "error_summary", "mode", "sandbox", "round_kind",
     )
@@ -1858,6 +1965,7 @@ def build_task_detail(task_dir, meta, alive, summary, record):
     worktree = meta.get("worktree") or {}
     config = {key: summary.get(key) for key in (
         "task_id", "session_id", "sandbox", "mode", "round_kind", *MODEL_RESULT_FIELDS, *SERVICE_TIER_FIELDS,
+        *PERMISSION_FIELDS,
         "created_at", "round_started_at", "updated_at", "finished_at")}
     for key in MODEL_FIELDS:
         config[f"effective_{key}"] = config[f"effective_{key}"] or meta.get(key)
@@ -1882,7 +1990,8 @@ def build_task_detail(task_dir, meta, alive, summary, record):
                             "text": text[:120000], "truncated": len(text) > 120000})
 
         row = {key: r.get(key) for key in (
-            "status", "model", "reasoning_effort", "sandbox", "duration_seconds", "started_at", "finished_at")}
+            "status", "model", "reasoning_effort", "sandbox", *PERMISSION_FIELDS,
+            "duration_seconds", "started_at", "finished_at")}
         row.update(round=number, kind=kind, prompt_file=path.name,
                    usage=telemetry.normalize_usage(r.get("usage")))
         if number == latest:
@@ -2248,7 +2357,13 @@ REQUEST_KEY_INPUT = {
     "type": "string", "minLength": 1, "maxLength": 128,
     "description": "Optional idempotency key. Reuse for retries of the same submission. Use a new key for a new turn.",
 }
-SANDBOX_INPUT = {"type": "string", "enum": list(SANDBOX_MODES)}
+SANDBOX_INPUT = {"type": "string", "enum": list(SANDBOX_MODES),
+                 "description": "Legacy sandbox override. Pass either sandbox or permission_mode."}
+PERMISSION_MODE_INPUT = {
+    "type": "string",
+    "enum": list(PERMISSION_SANDBOX),
+    "description": "Permission and approval policy for this round. Pass either permission_mode or sandbox.",
+}
 
 TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     {
@@ -2279,7 +2394,7 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
         "name": "codex_dispatch",
         "description": (
             "Dispatch a detailed implementation specification to local Codex CLI running "
-            "non-interactively in the selected sandbox (default: danger-full-access). "
+            "using the configured permission policy unless sandbox or permission_mode is provided. "
             "Configured as an async background tool: after calling it, do NOT poll codex_status; "
             "either work on something else or stop your turn and wait for automatic wakeup."
         ),
@@ -2322,7 +2437,8 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                     "description": "Optional Codex reasoning effort override (e.g. 'medium', 'high', 'xhigh').",
                 },
                 "fast_mode": FAST_MODE_INPUT,
-                "sandbox": {**SANDBOX_INPUT, "default": DEFAULT_DISPATCH_SANDBOX},
+                "sandbox": SANDBOX_INPUT,
+                "permission_mode": PERMISSION_MODE_INPUT,
                 "request_key": REQUEST_KEY_INPUT,
                 "extra_writable_dirs": {
                     "type": "array",
@@ -2337,8 +2453,9 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
         "name": "codex_resume",
         "description": (
             "Resume an existing Codex task/session with concrete review feedback or rework instructions "
-            "or implement an approved discussion in the same session. Inherits the implementation sandbox, "
-            "defaulting to danger-full-access after discussion unless overridden. Runs asynchronously as a "
+            "or implement an approved discussion in the same session. Inherits the previous model and reasoning "
+            "effort independently. Keeps the previous implementation permission policy, or uses the configured "
+            "policy when starting implementation. Runs asynchronously as a "
             "background tool; do NOT poll after calling."
         ),
         "inputSchema": {
@@ -2366,14 +2483,15 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                 },
                 "model": {
                     "type": "string",
-                    "description": "Optional Codex model override.",
+                    "description": "Override the model for this round. Omit to inherit the previous model when known.",
                 },
                 "reasoning_effort": {
                     "type": "string",
-                    "description": "Optional Codex reasoning effort override.",
+                    "description": "Override reasoning effort for this round. Omit to inherit the previous effort when known.",
                 },
                 "fast_mode": FAST_MODE_INPUT,
                 "sandbox": SANDBOX_INPUT,
+                "permission_mode": PERMISSION_MODE_INPUT,
                 "request_key": REQUEST_KEY_INPUT,
             },
         },
@@ -2715,6 +2833,7 @@ def main() -> int:
                 get_state=composer_state,
                 refresh_quota=refresh_composer_quota,
                 set_fast_mode=lambda enabled: save_settings({"fast_mode": enabled}),
+                set_permission_mode=set_composer_permission_mode,
                 log=log_err,
             )
             COMPOSER_BRIDGE.start()

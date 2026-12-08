@@ -1,5 +1,7 @@
 """Isolated tests for the CLI and MCP App observability surfaces."""
 
+from contextlib import redirect_stdout
+import io
 import json
 import os
 from pathlib import Path
@@ -14,12 +16,19 @@ import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
+from types import SimpleNamespace
+from unittest import mock
+
+from platform_fixture import run_node_fixture
 
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts"
 MONITOR = ROOT / "mcp" / "monitor.html"
 COMPOSER = ROOT / "mcp" / "composer_widget.js"
+sys.path.insert(0, str(SCRIPTS))
+
+import watch
 
 
 class TaskFixture(unittest.TestCase):
@@ -370,6 +379,28 @@ class WatchTests(TaskFixture):
                 if process.poll() is None:
                     process.kill()
 
+    def test_follow_keeps_partial_event_when_round_metadata_is_behind(self):
+        path = self.task("task", status="completed")
+        partial = path / "events-r2.jsonl"
+        # The first poll sees the round 1 metadata and the new round 2 log.
+        partial.write_text('{"type":"item.completed","item":{"type":"agent_message",', encoding="utf-8")
+
+        def resume_round(_interval):
+            if poll.call_count == 2:
+                raise KeyboardInterrupt
+            self.task("task", round=2, status="running")
+            with partial.open("a", encoding="utf-8") as stream:
+                stream.write('"text":"Second round"}}\n')
+
+        args = SimpleNamespace(state_dir=self.state, codex_home=self.codex, follow="task",
+                               keep_open=True, interval=0.02, lang="en")
+        output = io.StringIO()
+        with redirect_stdout(output), mock.patch.object(watch.time, "sleep", side_effect=resume_round) as poll:
+            with self.assertRaises(KeyboardInterrupt):
+                watch.follow(args, color=False)
+
+        self.assertEqual(output.getvalue().count("💬 Second round"), 1)
+
     def wait_for_output(self, path, text, process):
         deadline = time.monotonic() + 3
         while time.monotonic() < deadline and process.poll() is None:
@@ -641,8 +672,7 @@ async function verifyQuota() {
 verifyFilterCounts();
 verifyQuota().catch(error => { process.stderr.write(String(error.stack)); process.exitCode = 1; });
 """
-        result = subprocess.run(["node"], input=harness + render_code + assertions,
-                                encoding="utf-8", capture_output=True, timeout=5)
+        result = run_node_fixture(harness + render_code + assertions)
         self.assertEqual(result.returncode, 0, result.stderr)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is required for monitor rendering verification")
@@ -650,6 +680,7 @@ verifyQuota().catch(error => { process.stderr.write(String(error.stack)); proces
         script, = self.document.scripts
         code = "\n".join(script[script.index(start):script.index(end)] for start, end in (
             ("const I18N", "const protocol"), ("const cap =", "function streamBody("),
+            ("function sourceLabel(", "function fastMode("),
             ("function taskCard(", "function groupTitle("), ("function configuration(", "function runtimePanel("),
             ("function streamRow(", "function rememberOpen("), ("function statusBadge(", "function clockFor("),
         ))
@@ -668,9 +699,9 @@ const panel = node, cardMetadata = () => node("div"), cardModel = () => node("di
 const markdown = text => node("p", "", text), inline = (el, text) => el.append(text);
 """
         assertions = """
-for (const [lang, read, sandbox, labels] of [
-  ["zh", "只读", "沙箱模式", ["核心分析", "待确认问题", "建议修订", "风险与边界"]],
-  ["en", "Read-only", "Sandbox", ["Analysis", "Questions", "Recommendations", "Risks"]]
+for (const [lang, read, sandbox, permissions, approval, labels] of [
+  ["zh", "只读", "沙箱模式", "权限策略", "代为审批", ["核心分析", "待确认问题", "建议修订", "风险与边界"]],
+  ["en", "Read-only", "Sandbox", "Permissions", "Approve for me", ["Analysis", "Questions", "Recommendations", "Risks"]]
 ]) {
   locale = lang;
   for (const fields of [{mode: "discuss"}, {sandbox: "read-only"}]) {
@@ -679,6 +710,9 @@ for (const [lang, read, sandbox, labels] of [
   assert.ok(!contents(taskCard({task_id: "old", status: "completed"})).includes(read));
   const config = contents(configuration({round_count: 2, rework_count: 0, sandbox: "read-only"}));
   for (const label of [sandbox, read, t("roundCount", {n: 2, r: 0})]) assert.ok(config.includes(label));
+  const policy = contents(configuration({sandbox: "workspace-write",
+    effective_permission_mode: "approve_for_me", permission_mode_source: "override"}));
+  for (const label of [permissions, approval, t("overrideSource")]) assert.ok(policy.includes(label), label);
   const report = contents(streamRow({kind: "report", title: "Final report", meta: {
     status: "needs_input", summary: "Summary", analysis: "Trade-offs", questions: ["When?"],
     recommendations: ["Benchmark"], risks: ["Latency"]
@@ -687,8 +721,7 @@ for (const [lang, read, sandbox, labels] of [
     assert.ok(report.includes(label), label);
 }
 """
-        result = subprocess.run(["node", "-"], input=harness + code + assertions,
-                                encoding="utf-8", capture_output=True, timeout=5)
+        result = run_node_fixture(harness + code + assertions)
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_monitor_project_groups_sheets_and_polling(self):
@@ -820,14 +853,13 @@ tasks = [{task_id: "initial", project: "Initial", status: "running", round: 1,
 verifyProjects(["Initial"]);
 verifyProjectDate(0, null);
 """
-        result = subprocess.run(["node"], input=harness + render_code + assertions,
-                                encoding="utf-8", capture_output=True, timeout=5)
+        result = run_node_fixture(harness + render_code + assertions)
         self.assertEqual(result.returncode, 0, result.stderr)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is required for JavaScript syntax verification")
     def test_composer_widget_bilingual_copy_and_syntax(self):
         copy = COMPOSER.read_text(encoding="utf-8")
-        for token in ('WIDGET_VERSION = "1.0.3-zh"', 'localeStorageKey = "codex-castor-lang"',
+        for token in ('WIDGET_VERSION = "1.1.3-zh"', 'localeStorageKey = "codex-castor-lang"',
                       "配额不可用 — 点击刷新", "极速模式", "极速 开", "极速 关", "刷新中…",
                       "Codex 配额 ({plan})", "无法保存极速模式，请重试。", "Fast mode",
                       "codex-castor-trigger", "codex-castor-fast-switch"):

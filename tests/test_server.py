@@ -138,9 +138,17 @@ if args[1] == "resume":
 else:
     assert Path(args[args.index("-C") + 1]) == workdir, args
 tracked = workdir / "tracked.txt"
-if tracked.exists():
+if tracked.exists() or prompt.startswith("commit:"):
     with tracked.open("a", encoding="utf-8") as stream:
         stream.write(prompt + "\\n")
+    if prompt.startswith("commit:"):
+        subprocess.run(["git", "add", "tracked.txt"], cwd=workdir, check=True)
+        subprocess.run(
+            ["git", "-c", "user.name=Codex", "-c", "user.email=codex@example.invalid",
+             "-c", "commit.gpgSign=false", "commit", "-qm", prompt],
+            cwd=workdir,
+            check=True,
+        )
 report = {
     "status": "completed",
     "summary": "Handled " + prompt,
@@ -466,7 +474,7 @@ class ServerTests(ServerHarness):
 
     def test_json_rpc_protocol(self):
         initialized = self.receive(self.send("initialize", {"protocolVersion": "2025-03-26"}))
-        self.assertEqual(initialized["result"]["serverInfo"], {"name": "agy2codex", "version": "1.2.0"})
+        self.assertEqual(initialized["result"]["serverInfo"], {"name": "agy2codex", "version": "1.3.0"})
         self.assertEqual(initialized["result"]["protocolVersion"], "2025-03-26")
         self.assertEqual(initialized["result"]["capabilities"], {
             "tools": {"listChanged": False}, "resources": {"listChanged": False}, "logging": {},
@@ -934,10 +942,18 @@ class ServerTests(ServerHarness):
         # Simulate a crash after saving finished task metadata but before updating the registry.
         entries = read_json(registry)
         entries["key"].update(status="running", payload=None)
-        registry.write_text(json.dumps(entries))
+        registry.write_text(json.dumps(entries), encoding="utf-8")
         recovered = self.call("codex_dispatch", **args)
         self.assertTrue(recovered["idempotent_replay"])
         self.assertEqual((recovered["report"], recovered["round"]), (first["report"], 1))
+        self.assertEqual(recovered["effective_permission_mode"], "full_access")
+        legacy = entries["key"]
+        for field in ("permission_mode", "effective_permission_mode", "permission_mode_source",
+                      "default_permission_mode", "default_permission_source"):
+            del legacy[field]
+        legacy["default_sandbox"] = "danger-full-access"
+        registry.write_text(json.dumps(entries), encoding="utf-8")
+        self.assertEqual(self.call("codex_dispatch", **args), recovered)
         failed_args = dict(base, spec="fail-turn", request_key="failure")
         failure = self.call("codex_dispatch", **failed_args, error=True)
         self.assertEqual(self.call("codex_dispatch", **failed_args, error=True), dict(failure, idempotent_replay=True))
@@ -959,6 +975,151 @@ class ServerTests(ServerHarness):
             cancelled = self.tool_result(pending)
         self.assertEqual(cancelled["status"], "cancelled")
         self.assertEqual(self.call("codex_discuss", **args), dict(cancelled, idempotent_replay=True))
+
+    def test_direct_workdir_preserves_diff_stat_when_codex_commits(self):
+        workdir = self.make_repo()
+        initial_full = self.git(workdir, "rev-parse", "HEAD")
+        initial_head = self.git(workdir, "rev-parse", "--short", "HEAD")
+
+        first = self.call("codex_dispatch", task_id="committed", workdir=str(workdir), spec="commit: round one")
+        self.assertFalse(first["worktree"]["enabled"])
+        self.assertIsNone(first["worktree"]["base_commit"])
+        self.assertNotEqual(first["git"]["head"], initial_head)
+        self.assertEqual(first["git"]["status_short"], "")
+        self.assertIn("tracked.txt", first["git"]["diff_stat"])
+        self.assertIn("1 insertion(+)", first["git"]["diff_stat"])
+        self.assertEqual(first["git"]["diff_stat"], self.git(workdir, "diff", "--stat", initial_full))
+
+        second = self.call("codex_resume", task_id="committed", feedback="commit: round two")
+        self.assertEqual(second["git"]["status_short"], "")
+        self.assertIn("tracked.txt", second["git"]["diff_stat"])
+        self.assertIn("2 insertions(+)", second["git"]["diff_stat"])
+        self.assertEqual(second["git"]["diff_stat"], self.git(workdir, "diff", "--stat", initial_full))
+
+    def test_direct_workdir_recaptures_baseline_when_nested_repository_disappears(self):
+        outer = self.make_repo()
+        for entry in ("task_id", "session_id"):
+            with self.subTest(entry=entry):
+                nested = outer / entry
+                self.git(outer, "clone", "-q", str(outer), str(nested))
+                workdir = nested / "subdir"
+                workdir.mkdir()
+                if entry == "task_id":
+                    first = self.call("codex_dispatch", task_id="nested", workdir=str(workdir),
+                                      spec="commit: nested round")
+                    resume_args = {"task_id": first["task_id"]}
+                else:
+                    first = self.call("codex_resume", session_id=SESSION, workdir=str(workdir),
+                                      feedback="commit: nested round")
+                    resume_args = {"session_id": SESSION, "workdir": str(outer)}
+                meta_path = Path(first["artifacts"]["task_dir"]) / "meta.json"
+                initial_meta = read_json(meta_path)
+
+                (nested / ".git").rename(self.root / f"{entry}.git")
+                (outer / "tracked.txt").write_text(f"outer change for {entry}\n", encoding="utf-8")
+                self.git(outer, "-c", "user.name=Test User", "-c", "user.email=test@example.invalid",
+                         "-c", "commit.gpgSign=false", "commit", "-qam", "Advance outer HEAD")
+                outer_base = self.git(outer, "rev-parse", "HEAD")
+                second = self.call("codex_resume", **resume_args, feedback="commit: outer round")
+                self.assertEqual(second["git"]["diff_stat"], self.git(outer, "diff", "--stat", outer_base))
+                self.assertEqual(initial_meta["base_root"], str(nested))
+                resumed_meta = read_json(meta_path)
+                self.assertEqual(resumed_meta["base_root"], str(outer))
+                self.assertEqual(resumed_meta["base_commit"], outer_base)
+
+    def test_direct_workdir_recovers_legacy_baseline_only_when_unresolvable(self):
+        workdir = self.make_repo()
+        for valid in (True, False):
+            with self.subTest(valid=valid):
+                task_id = f"legacy-{valid}"
+                initial = self.git(workdir, "rev-parse", "HEAD")
+                first = self.call("codex_dispatch", task_id=task_id, workdir=str(workdir), spec="commit: first")
+                meta_path = Path(first["artifacts"]["task_dir"]) / "meta.json"
+                meta = read_json(meta_path)
+                meta.pop("base_root")
+                if not valid:
+                    meta["base_commit"] = "0" * len(initial)
+                meta_path.write_text(json.dumps(meta), encoding="utf-8")
+
+                expected = initial if valid else self.git(workdir, "rev-parse", "HEAD")
+                second = self.call("codex_resume", task_id=task_id, feedback="commit: second")
+                self.assertEqual(second["git"]["diff_stat"], self.git(workdir, "diff", "--stat", expected))
+                self.assertEqual(read_json(meta_path)["base_root"], str(workdir))
+
+    def test_direct_workdir_initializes_baseline_when_resuming_legacy_task(self):
+        workdir = self.make_repo()
+        self.call("codex_dispatch", task_id="legacy", workdir=str(workdir), spec="commit: before upgrade")
+        meta_path = self.state / "tasks" / "legacy" / "meta.json"
+        meta = read_json(meta_path)
+        meta.pop("base_commit", None)
+        meta_path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+        resumed_base = self.git(workdir, "rev-parse", "HEAD")
+
+        second = self.call("codex_resume", task_id="legacy", feedback="commit: after upgrade one")
+        self.assertEqual(read_json(meta_path).get("base_commit"), resumed_base)
+        self.assertEqual(second["git"]["status_short"], "")
+        self.assertIn("tracked.txt", second["git"]["diff_stat"])
+        self.assertIn("1 insertion(+)", second["git"]["diff_stat"])
+        self.assertEqual(second["git"]["diff_stat"], self.git(workdir, "diff", "--stat", resumed_base))
+
+        third = self.call("codex_resume", task_id="legacy", feedback="commit: after upgrade two")
+        self.assertEqual(third["git"]["status_short"], "")
+        self.assertIn("2 insertions(+)", third["git"]["diff_stat"])
+        self.assertEqual(third["git"]["diff_stat"], self.git(workdir, "diff", "--stat", resumed_base))
+
+    def test_direct_workdir_includes_first_commit_in_newly_initialized_repo(self):
+        workdir = self.root / "unborn-repo"
+        workdir.mkdir()
+        self.git(workdir, "init", "-q")
+
+        first = self.call("codex_dispatch", task_id="unborn", workdir=str(workdir), spec="commit: initial commit")
+        self.assertTrue(first["git"]["is_git_repo"])
+        self.assertTrue(first["git"]["head"])
+        self.assertEqual(first["git"]["status_short"], "")
+        self.assertIn("tracked.txt", first["git"]["diff_stat"])
+        self.assertIn("1 insertion(+)", first["git"]["diff_stat"])
+
+        second = self.call("codex_resume", task_id="unborn", feedback="commit: second commit")
+        self.assertEqual(second["git"]["status_short"], "")
+        self.assertIn("tracked.txt", second["git"]["diff_stat"])
+        self.assertIn("2 insertions(+)", second["git"]["diff_stat"])
+
+    def test_direct_workdir_preserves_baseline_across_subdirectories_in_same_worktree(self):
+        workdir = self.make_repo()
+        initial_full = self.git(workdir, "rev-parse", "HEAD")
+        subdir = workdir / "nested"
+        subdir.mkdir()
+
+        first = self.call("codex_resume", session_id=SESSION, workdir=str(workdir), feedback="commit: root round")
+        self.assertEqual(first["git"]["status_short"], "")
+        self.assertIn("tracked.txt", first["git"]["diff_stat"])
+        self.assertIn("1 insertion(+)", first["git"]["diff_stat"])
+
+        # Same worktree, subdirectory resume with no new commit keeps previous commit visible.
+        second = self.call("codex_resume", session_id=SESSION, workdir=str(subdir), feedback="inspect only")
+        self.assertEqual(second["git"]["head"], first["git"]["head"])
+        self.assertEqual(second["git"]["diff_stat"], self.git(workdir, "diff", "--stat", initial_full))
+        self.assertIn("tracked.txt", second["git"]["diff_stat"])
+
+        # Deleting the previous subdirectory and resuming at repo root still preserves the worktree baseline.
+        subdir.rmdir()
+        third = self.call("codex_resume", session_id=SESSION, workdir=str(workdir), feedback="commit: back at root")
+        self.assertEqual(third["git"]["diff_stat"], self.git(workdir, "diff", "--stat", initial_full))
+        self.assertIn("2 insertions(+)", third["git"]["diff_stat"])
+
+        # Switching to a different Git worktree resets the baseline to the new worktree.
+        other_repo = self.root / "other-repo"
+        other_repo.mkdir()
+        self.git(other_repo, "init", "-q")
+        (other_repo / "tracked.txt").write_text("other\n", encoding="utf-8")
+        self.git(other_repo, "add", "tracked.txt")
+        self.git(other_repo, "-c", "user.name=Test User", "-c", "user.email=test@example.invalid",
+                 "-c", "commit.gpgSign=false", "commit", "-qm", "Initial other commit")
+        other_initial = self.git(other_repo, "rev-parse", "HEAD")
+
+        fourth = self.call("codex_resume", session_id=SESSION, workdir=str(other_repo), feedback="commit: other repo")
+        self.assertEqual(fourth["git"]["diff_stat"], self.git(other_repo, "diff", "--stat", other_initial))
+        self.assertIn("1 insertion(+)", fourth["git"]["diff_stat"])
 
     def test_fast_mode_setting_and_overrides_take_effect_each_round(self):
         user = self.codex_home / "config.toml"
@@ -992,7 +1153,7 @@ class ServerTests(ServerHarness):
         self.assertIn("fast_mode must be a boolean", self.call("codex_dispatch", error=True, fast_mode=1, **dispatch)["error"])
         self.assertFalse((self.state / "tasks" / "tier").exists())
         check(self.call("codex_dispatch", **dispatch), "default", "castor_settings", "fast", "default")
-        self.assertEqual(self.monitor()[0]["settings"], {"fast_mode": False})
+        self.assertEqual(self.monitor()[0]["settings"], {"fast_mode": False, "permission_mode": "full_access"})
 
         project = workdir / ".codex" / "config.toml"
         project.parent.mkdir()
@@ -1002,7 +1163,7 @@ class ServerTests(ServerHarness):
         server = load_server()
         with mock.patch.object(server, "STATE_ROOT", self.state):
             server.save_settings({"fast_mode": True})
-            self.assertEqual(read_json(settings), {"fast_mode": True})
+            self.assertEqual(read_json(settings), {"fast_mode": True, "permission_mode": "full_access"})
             check(self.call("codex_resume", fast_mode=None, **resume), "fast", "castor_settings", "priority", "fast")
             check(self.call("codex_resume", fast_mode=False, **resume), "default", "override", "priority", "default")
             self.assertIn("fast_mode must be a boolean",
@@ -1013,6 +1174,113 @@ class ServerTests(ServerHarness):
             check(self.call("codex_resume", **resume), "default", "castor_settings", "default", None)
         self.assertEqual(user.read_text(encoding="utf-8"), user_source)
         self.assertEqual(project.read_text(encoding="utf-8"), 'service_tier = "default"\n')
+
+    def test_permission_modes_apply_to_each_dispatch_and_resume(self):
+        full_access = ["--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust"]
+        no_approval = ["-c", 'approval_policy="never"']
+        flags = {
+            "full_access": (full_access, full_access),
+            "approve_for_me": (["--approve-for-me"], [
+                "-c", 'sandbox_mode="workspace-write"', "-c", 'approval_policy="on-request"',
+                "-c", 'approvals_reviewer="auto_review"',
+            ]),
+            "workspace_write": (["-s", "workspace-write", *no_approval],
+                                ["-c", 'sandbox_mode="workspace-write"', *no_approval]),
+            "read_only": (["-s", "read-only", *no_approval],
+                          ["-c", 'sandbox_mode="read-only"', *no_approval]),
+        }
+        tools = {tool["name"]: tool for tool in self.receive(self.send("tools/list"))["result"]["tools"]}
+        for name in ("codex_dispatch", "codex_resume"):
+            schema = tools[name]["inputSchema"]
+            self.assertEqual(schema["properties"]["permission_mode"]["type"], "string")
+            self.assertEqual(schema["properties"]["permission_mode"]["enum"], list(flags))
+            self.assertNotIn("permission_mode", schema.get("required", ()))
+
+        dispatch = {"workdir": str(self.root), "spec": "check permissions"}
+        message = "permission_mode must be one of: " + ", ".join(flags)
+        for invalid in ("unknown", 1):
+            with self.subTest(invalid=invalid):
+                result = self.call("codex_dispatch", error=True, task_id="invalid", permission_mode=invalid, **dispatch)
+                self.assertIn(message, result["error"])
+                self.assertFalse((self.state / "tasks" / "invalid").exists())
+                result = self.call("codex_resume", error=True, session_id="bad-session", workdir=str(self.root),
+                                   feedback="check validation", permission_mode=invalid)
+                self.assertIn(message, result["error"])
+                self.assertFalse((self.state / "tasks" / "resume-bad-sess").exists())
+
+        def check(result, mode, source, *, resumed=False):
+            task = self.state / "tasks" / result["task_id"]
+            number = result["round"]
+            args = read_json(task / f"mock-report-r{number}.json")["args"]
+            command = ["exec", "resume"] if resumed else ["exec"]
+            workspace = ["--all", "--skip-git-repo-check"] if resumed else [
+                "--skip-git-repo-check", "-C", str(self.root),
+            ]
+            cli_flags = flags[mode][resumed]
+            if mode in ("workspace_write", "read_only"):
+                cli_flags = [*cli_flags, "--dangerously-bypass-hook-trust"]
+            self.assertEqual(args, [
+                *command, *cli_flags, *workspace,
+                "--output-schema", str(SERVER.with_name("report.schema.json")),
+                "-o", str(task / f"report-r{number}.json"), "--json", *([SESSION] if resumed else []), "-",
+            ])
+            expected = {"permission_mode": mode, "effective_permission_mode": mode, "permission_mode_source": source}
+            snapshot, _ = self.monitor(task_id=result["task_id"], include_detail=True)
+            for payload in (result, read_json(task / "meta.json"), snapshot["selected_task"],
+                            snapshot["task_detail"]["config"]):
+                self.assertEqual({field: payload[field] for field in expected}, expected)
+
+        server = load_server()
+        with mock.patch.object(server, "STATE_ROOT", self.state):
+            args = dict(dispatch, task_id="settings", request_key="initial")
+            first = self.call("codex_dispatch", **args)
+            check(first, "full_access", "castor_settings")
+            resume = {"task_id": "settings", "feedback": "check the next round"}
+            for mode in flags:
+                with self.subTest(mode=mode):
+                    check(self.call("codex_dispatch", task_id=mode, permission_mode=mode, **dispatch),
+                          mode, "override")
+                    check(self.call("codex_resume", permission_mode=mode, **resume), mode, "override", resumed=True)
+            server.save_settings({"permission_mode": "approve_for_me"})
+            self.assertEqual(self.call("codex_dispatch", **args), dict(first, idempotent_replay=True))
+            check(self.call("codex_resume", permission_mode=None, **resume), "read_only", "previous_round", resumed=True)
+            check(self.call("codex_dispatch", task_id="configured", **dispatch), "approve_for_me", "castor_settings")
+            discuss = self.call("codex_discuss", task_id="design", workdir=str(self.root), message="review")
+            self.assertEqual(discuss["effective_permission_mode"], "read_only")
+            check(self.call("codex_resume", task_id="design", feedback="implement"),
+                  "approve_for_me", "castor_settings", resumed=True)
+            self.assertIn("either permission_mode or sandbox", self.call(
+                "codex_dispatch", error=True, permission_mode="approve_for_me", sandbox="workspace-write", **dispatch,
+            )["error"])
+            self.assertIn("read-only", self.call("codex_discuss", task_id="design", message="review",
+                                                permission_mode="full_access", error=True)["error"])
+
+    def test_resume_inherits_runtime_model_and_effort_after_permission_change(self):
+        (self.codex_home / "config.toml").write_text(
+            'model = "gpt-6.2-sol"\nmodel_reasoning_effort = "medium"\n', encoding="utf-8",
+        )
+        self.append_rollout({"type": "turn_context", "payload": {"model": "gpt-6.1-terra", "effort": "high"}})
+        task_id = "permission-resume"
+        server = load_server()
+        with mock.patch.object(server, "STATE_ROOT", self.state):
+            server.save_settings({"permission_mode": "read_only"})
+            first = self.call("codex_dispatch", task_id=task_id, workdir=str(self.root), spec="implement",
+                              model="requested-model", reasoning_effort="xhigh")
+            self.assertEqual(first["effective_permission_mode"], "read_only")
+            self.assertEqual((first["effective_model"], first["effective_reasoning_effort"]), ("gpt-6.1-terra", "high"))
+
+            server.save_settings({"permission_mode": "full_access"})
+            resumed = self.call("codex_resume", task_id=task_id, feedback="continue with write access",
+                                permission_mode="full_access")
+
+        self.assertEqual(resumed["status"], "completed")
+        self.assertEqual(resumed["session_id"], first["session_id"])
+        self.assertEqual(resumed["effective_permission_mode"], "full_access")
+        invocation = read_json(self.state / "tasks" / task_id / "mock-report-r2.json")
+        args = invocation["args"]
+        self.assertEqual(args[args.index("--json") + 1:], [
+            "-m", "gpt-6.1-terra", "-c", 'model_reasoning_effort="high"', SESSION, "-",
+        ])
 
     def test_service_tier_uses_runtime_settings_and_respects_resume_boundary(self):
         self.append_rollout(
@@ -1055,6 +1323,10 @@ class ServerTests(ServerHarness):
         self.assertEqual((inherited["effective_reasoning_effort"], inherited["reasoning_effort_source"]),
                          ("medium", "previous_round"))
         self.assertEqual((inherited["config_model"], inherited["config_reasoning_effort"]), ("changed", "low"))
+        args = read_json(self.state / "tasks" / "project-defaults" / "mock-report-r2.json")["args"]
+        model_index = args.index("-m")
+        self.assertEqual(args[model_index:model_index + 4],
+                         ["-m", "project-model", "-c", 'model_reasoning_effort="medium"'])
 
         result = dispatch("overridden", model="round-one", reasoning_effort="high")
         self.assertEqual((result["effective_model"], result["model_source"]), ("round-one", "override"))
@@ -1071,11 +1343,18 @@ class ServerTests(ServerHarness):
         task_dir = self.state / "tasks" / "overridden"
         meta = read_json(task_dir / "meta.json")
         self.assertEqual((meta["model"], meta["reasoning_effort"]), ("round-two", "xhigh"))
-        self.assertEqual(read_json(task_dir / "mock-report-r2.json")["args"][-6:],
-                         ["-m", "round-two", "-c", 'model_reasoning_effort="xhigh"', SESSION, "-"])
-        third = self.call("codex_resume", task_id="overridden", feedback="follow up")
-        self.assertEqual((third["effective_model"], third["model_source"]), ("round-two", "override"))
-        self.assertEqual((third["effective_reasoning_effort"], third["reasoning_effort_source"]), ("xhigh", "override"))
+        args = read_json(task_dir / "mock-report-r2.json")["args"]
+        model_index = args.index("-m")
+        self.assertEqual(args[model_index:model_index + 4],
+                         ["-m", "round-two", "-c", 'model_reasoning_effort="xhigh"'])
+        third = self.call("codex_resume", task_id="overridden", feedback="follow up", model="round-three")
+        self.assertEqual((third["effective_model"], third["model_source"]), ("round-three", "override"))
+        self.assertEqual((third["effective_reasoning_effort"], third["reasoning_effort_source"]),
+                         ("xhigh", "previous_round"))
+        args = read_json(task_dir / "mock-report-r3.json")["args"]
+        model_index = args.index("-m")
+        self.assertEqual(args[model_index:model_index + 4],
+                         ["-m", "round-three", "-c", 'model_reasoning_effort="xhigh"'])
 
     def test_live_rollout_and_activity_are_persisted_and_shared_with_monitor(self):
         (self.codex_home / "config.toml").write_text(
@@ -1147,7 +1426,7 @@ class ServerTests(ServerHarness):
         meta = self.await_meta("resumed", lambda item: item["round"] == 2 and item["last_event"] == "turn.started")
         self.assertIsNone(meta["finished_at"])
         self.assertIsNone(meta["usage"])
-        self.assertEqual((meta["effective_model"], meta["model_source"]), ("initial-runtime", "runtime_rollout"))
+        self.assertEqual((meta["effective_model"], meta["model_source"]), ("initial-runtime", "previous_round"))
         self.assertEqual((meta["effective_reasoning_effort"], meta["reasoning_effort_source"]), ("xhigh", "override"))
         self.append_rollout(
             {"type": "turn_context", "payload": {"model": "new-runtime", "effort": "low"}},
@@ -1160,6 +1439,10 @@ class ServerTests(ServerHarness):
         self.assertEqual((second["effective_model"], second["model_source"]), ("new-runtime", "runtime_rollout"))
         self.assertEqual((second["effective_reasoning_effort"], second["reasoning_effort_source"]), ("low", "runtime_rollout"))
         self.assertEqual(second["usage"], {"input_tokens": 24, "reasoning_output_tokens": 8, "total_tokens": 44})
+        args = read_json(self.state / "tasks" / "resumed" / "mock-report-r2.json")["args"]
+        model_index = args.index("-m")
+        self.assertEqual(args[model_index:model_index + 4],
+                         ["-m", "initial-runtime", "-c", 'model_reasoning_effort="xhigh"'])
 
     def test_progress_and_logging_are_opt_in_and_progress_is_increasing(self):
         initial = self.call("codex_dispatch", task_id="quiet", workdir=str(self.root), spec="implement")
@@ -1389,17 +1672,29 @@ class FastModeTests(unittest.TestCase):
         bridge = mock.Mock()
         with mock.patch.multiple(self.server, STATE_ROOT=self.root, COMPOSER_BRIDGE=bridge):
             path = self.root / "settings.json"
+            defaults = {"fast_mode": False, "permission_mode": "full_access"}
             self.assertEqual(self.server.settings_path(), path)
-            self.assertEqual(self.server.load_settings(), {"fast_mode": False})
+            self.assertEqual(self.server.load_settings(), defaults)
             path.write_text("{invalid", encoding="utf-8")
-            self.assertEqual(self.server.load_settings(), {"fast_mode": False})
-            self.assertEqual(self.server.save_settings({"fast_mode": True}), {"fast_mode": True})
-            self.assertEqual(self.server.save_settings({"fast_mode": 0}), {"fast_mode": True})
+            self.assertEqual(self.server.load_settings(), defaults)
+            path.write_text('{"fast_mode": true}', encoding="utf-8")
+            legacy = {**defaults, "fast_mode": True}
+            self.assertEqual(self.server.load_settings(), legacy)
+            path.write_text('{"fast_mode": true, "permission_mode": ["bad"]}', encoding="utf-8")
+            self.assertEqual(self.server.load_settings(), legacy)
+            saved = {**legacy, "permission_mode": "read_only"}
+            self.assertEqual(self.server.set_composer_permission_mode("read_only"), saved)
+            self.assertEqual(self.server.save_settings({"fast_mode": 0, "permission_mode": []}), saved)
+            with self.assertRaisesRegex(ValueError, "permission_mode must be one of:"):
+                self.server.set_composer_permission_mode("unknown")
             with mock.patch.object(self.server.telemetry, "atomic_output", side_effect=OSError("write failed")):
                 with self.assertRaisesRegex(OSError, "write failed"):
-                    self.server.save_settings({"fast_mode": False})
-            self.assertEqual(read_json(path), {"fast_mode": True})
-            self.assertEqual(bridge.broadcast_state.call_count, 2)
+                    self.server.save_settings({"fast_mode": False, "permission_mode": "workspace_write"})
+            self.assertEqual(read_json(path), saved)
+            saved["fast_mode"] = False
+            self.assertEqual(self.server.save_settings({"fast_mode": False}), saved)
+            self.assertEqual(read_json(path), saved)
+            self.assertEqual(bridge.broadcast_state.call_count, 3)
 
     def test_service_tier_config_uses_top_level_value_and_regex_fallback(self):
         path = self.root / ".codex" / "config.toml"
