@@ -1,6 +1,7 @@
 # agy2codex
 
 [![M8ven Score](https://m8ven.ai/badge/mcp/breeze1733-agy2codex-8c4tjz?v=7da11415aa65f431b05061f6e0eb617a)](https://m8ven.ai/mcp/breeze1733-agy2codex-8c4tjz?s=readme)
+[![Python 3.9+](https://img.shields.io/badge/Python-3.9%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE) [![MCP](https://img.shields.io/badge/MCP-server-blueviolet)](https://modelcontextprotocol.io/)
 
 ## Why
 
