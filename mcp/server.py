@@ -2368,6 +2368,7 @@ PERMISSION_MODE_INPUT = {
 TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     {
         "name": "codex_discuss",
+        "annotations": {"title": "Consult Codex (read-only)", "readOnlyHint": True, "destructiveHint": False, "idempotentHint": False, "openWorldHint": True},
         "description": (
             "Consult local Codex on architecture, feasibility, edge cases and verification in a strict read-only "
             "sandbox. Runs asynchronously with automatic wakeup and zero polling. Continue the discussion with "
@@ -2392,6 +2393,7 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     },
     {
         "name": "codex_dispatch",
+        "annotations": {"title": "Dispatch implementation to Codex", "readOnlyHint": False, "destructiveHint": True, "idempotentHint": False, "openWorldHint": True},
         "description": (
             "Dispatch a detailed implementation specification to local Codex CLI running "
             "using the configured permission policy unless sandbox or permission_mode is provided. "
@@ -2451,6 +2453,7 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     },
     {
         "name": "codex_resume",
+        "annotations": {"title": "Resume Codex task", "readOnlyHint": False, "destructiveHint": True, "idempotentHint": False, "openWorldHint": True},
         "description": (
             "Resume an existing Codex task/session with concrete review feedback or rework instructions "
             "or implement an approved discussion in the same session. Inherits the previous model and reasoning "
@@ -2498,6 +2501,7 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     },
     {
         "name": "codex_feedback",
+        "annotations": {"title": "Record task feedback", "readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
         "description": (
             "Record or update user/reviewer effectiveness feedback (rating 1–5, verdict, tags, notes) "
             "and/or the user's first prompt after a Codex round finishes. Automatically updates "
@@ -2520,6 +2524,7 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     },
     {
         "name": "codex_status",
+        "annotations": {"title": "Inspect Codex task status", "readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
         "description": (
             "Non-blocking inspection of one Codex task (or list of recent tasks). "
             "Use ONLY when the user explicitly asks for progress or for post-mortem debugging—never poll in a loop."
@@ -2542,6 +2547,7 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     },
     {
         "name": "codex_cancel",
+        "annotations": {"title": "Cancel Codex task", "readOnlyHint": False, "destructiveHint": True, "idempotentHint": True, "openWorldHint": False},
         "description": "Terminate a currently running Codex task immediately.",
         "_meta": {"ui": {"visibility": ["model", "app"]}},
         "inputSchema": {
@@ -2557,6 +2563,7 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     },
     {
         "name": "codex_cleanup_worktree",
+        "annotations": {"title": "Remove managed worktree", "readOnlyHint": False, "destructiveHint": True, "idempotentHint": True, "openWorldHint": False},
         "description": (
             "Remove a managed Git worktree created with use_worktree=true after Gemini has verified "
             "and merged (or discarded) its branch."
@@ -2584,6 +2591,7 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     },
     {
         "name": "codex_monitor",
+        "annotations": {"title": "Open agy2codex monitor", "readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
         "title": "agy2codex",
         "description": (
             "Open the live agy2codex monitor panel (side pane or full page in Antigravity App) "

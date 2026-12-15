@@ -129,3 +129,7 @@ Codex 确认额度耗尽时，Gemini 会暂停当前协作，保留任务编号�
 - **卸载。** 关闭 Antigravity 后运行 `py -3 scripts/install.py --uninstall`。默认保留历史和托管工作树。加 `--purge-state` 会删除默认状态目录及其中的文件。
 
 macOS 和 Linux 将上述命令的 `py -3` 换成 `python3`。自动化测试命令和客户端验收步骤见 [Windows 测试说明](docs/windows-testing.md)。
+
+## 许可证
+
+[MIT](LICENSE)。本项目基于 [Codex Castor](https://github.com/JAY201368/codex-castor)（MIT）适配修改，上游版权声明保留在 LICENSE 中。
