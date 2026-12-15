@@ -1,5 +1,7 @@
 # agy2codex
 
+[![M8ven Score](https://m8ven.ai/badge/mcp/breeze1733-agy2codex-8c4tjz?v=7da11415aa65f431b05061f6e0eb617a)](https://m8ven.ai/mcp/breeze1733-agy2codex-8c4tjz?s=readme)
+
 ## Why
 
 Gemini 比较会讲人话，想法丰富也多，可惜幻觉很重。GPT 江湖人称全自动叠加机，做事仔细但防御性实在太强。所以搭建 `agy2codex`，让 Antigravity 里的 Gemini 和本地 Codex 先聊聊方案，拿实际代码核对各自的判断。Codex 接着刚才的讨论动手，Gemini 再自己看改动、跑测试，回来讲清楚做成了什么，还有哪些地方要收尾。项目是基于 [Codex Castor](https://github.com/JAY201368/codex-castor) 进行个性化适配修改。
