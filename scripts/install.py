@@ -27,17 +27,31 @@ LEGACY_REPLY_RULE = (
     "verbatim with `codex_feedback` using the completed `task_id` and `round`. Include any rating, verdict, tags, "
     "or notes the user expresses. Record the reply even when the user asks a follow-up question or starts a new task."
 )
-# Normalized, unmarked config/GEMINI.md shipped with v1.2.0.
-LEGACY_RULES_SHA256 = "bb28b534bb062492c8e1b2ea2f36f7beb44ef7ce169ffe54e48c125261754f55"
+# SHA-256 of each complete unmarked template after line ending normalization.
+# A prefix match could erase user edits or mistake a partial copy for stock rules.
+LEGACY_RULE_DIGESTS = {
+    "3f96186f6a47812c6a6a89193cf96c8be4ca2cfa7d5b6681d6f2b0967917b675",  # agy2codex
+    "86777c0581b6243d0708db16dc6e5c9109aeeb7980e8db380c7d8f2de7ab7e59",  # agy2codex
+    "fdd13ed1fcea977a79acc643d699f4513074c7b6a89b5f401805b51a6a12a2e8",  # v1
+    "adb909938b9b935450a007b3f12c14389fcd81e0b443ca648d5cb44e3882a0ed",  # v1 wakeup hook
+    "285bdb0568057d6fac47c40a0eff4c54d88fdf218dc150d6a128ca37542fe171",  # v2
+    "ec3de1257f5084d0dcab17bff7c03e45af1709b77add8c8e64ff5fb15b29634f",  # v2 allowlist
+    "3f2b4f82b1141115e8a088a5cf6e9083e5f8257570a8c221f6cd9cdfd0054aa1",  # v2 phase and retry
+    "30b853e68a7f978d15f6a18ec370ef5dd39a86c07aabd6474858c60ee8827ba4",  # v2 stop rules
+}
 TOOL_BACKGROUNDS = {
+    "codex_route": "off",
     "codex_dispatch": "always",
     "codex_discuss": "always",
     "codex_resume": "always",
+    "codex_review": "off",
     "codex_feedback": "off",
+    "codex_settings": "off",
     "codex_status": "off",
     "codex_cancel": "off",
     "codex_cleanup_worktree": "off",
     "codex_monitor": "off",
+    "codex_tasks": "off",
 }
 
 
@@ -79,7 +93,10 @@ def read_json_object(path):
     except FileNotFoundError:
         return None, {}
     try:
-        data = json.loads(raw.decode("utf-8-sig"), parse_constant=reject_json_constant)
+        text = raw.decode("utf-8-sig")
+        if not text.strip():
+            return raw, {}
+        data = json.loads(text, parse_constant=reject_json_constant)
     except ValueError as exc:
         raise ValueError(f"Invalid JSON in {path}: {exc}") from exc
     if not isinstance(data, dict):
@@ -205,8 +222,8 @@ def rules_update(path, uninstall):
         start, end = span
         return original, original[:start] + block + original[end:]
     source_text = source.replace("\r\n", "\n").strip()
-    unmarked = (original or "").replace("\r\n", "\n").strip().removesuffix("\n" + LEGACY_REPLY_RULE)
-    if original is None or unmarked == source_text or hashlib.sha256(unmarked.encode()).hexdigest() == LEGACY_RULES_SHA256:
+    unmarked = (original or "").replace("\r\n", "\n").strip().removesuffix(f"\n{LEGACY_REPLY_RULE}")
+    if not unmarked or unmarked == source_text or hashlib.sha256(unmarked.encode()).hexdigest() in LEGACY_RULE_DIGESTS:
         return original, block + "\n"
     return original, original + "\n\n" + block + "\n"
 
@@ -321,11 +338,21 @@ def run(args):
             ("mcp/server.py", install_dir / "server.py", 0o755),
             ("mcp/composer_bridge.py", install_dir / "composer_bridge.py", 0o644),
             ("mcp/composer_widget.js", install_dir / "composer_widget.js", 0o644),
+            ("mcp/v2_store.py", install_dir / "v2_store.py", 0o644),
+            ("mcp/v2_projection.py", install_dir / "v2_projection.py", 0o644),
+            ("mcp/v2_routing.py", install_dir / "v2_routing.py", 0o644),
             ("mcp/telemetry.py", install_dir / "telemetry.py", 0o644),
             ("mcp/castor_platform.py", install_dir / "castor_platform.py", 0o644),
             ("mcp/windows_process.py", install_dir / "windows_process.py", 0o644),
             ("scripts/analytics.py", install_dir / "analytics.py", 0o755),
+            ("scripts/watch.py", install_dir / "watch.py", 0o755),
+            ("scripts/watch_tui.py", install_dir / "watch_tui.py", 0o644),
             ("scripts/hook.py", hook_target, 0o755),
+            ("mcp/tasks.html", install_dir / "tasks.html", 0o644),
+            ("scripts/hook_v2.py", install_dir / "hook_v2.py", 0o644),
+            ("scripts/watch_legacy.py", install_dir / "watch_legacy.py", 0o644),
+            ("scripts/statusline_legacy.py", install_dir / "statusline_legacy.py", 0o644),
+            ("scripts/analytics_legacy.py", install_dir / "analytics_legacy.py", 0o644),
             ("mcp/report.schema.json", install_dir / "report.schema.json", 0o644),
             ("mcp/discuss.schema.json", install_dir / "discuss.schema.json", 0o644),
             ("skills/codex-orchestrator/SKILL.md", skill_dir / "SKILL.md", 0o644),
@@ -354,6 +381,12 @@ def run(args):
     if not args.uninstall:
         for artifact in artifacts:
             install_artifact(*artifact, args.dry_run)
+        # The old conversation archive resolver was installed alongside the server.
+        obsolete = install_dir / "agy_conversations.py"
+        if obsolete.is_file() or obsolete.is_symlink():
+            print(f"Remove {obsolete}")
+            if not args.dry_run:
+                obsolete.unlink()
 
     write_config_update(config_path, raw_config, updated_config, args.dry_run)
     write_config_update(hooks_path, raw_hooks, updated_hooks, args.dry_run)

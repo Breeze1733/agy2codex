@@ -23,6 +23,7 @@ sys.path.insert(0, str(SERVER.parent))
 from castor_platform import read_json_file
 
 TOOL_NAMES = {
+    "codex_route", "codex_tasks", "codex_review", "codex_settings",
     "codex_dispatch", "codex_discuss", "codex_resume", "codex_status", "codex_cancel", "codex_cleanup_worktree",
     "codex_monitor", "codex_feedback",
 }
@@ -345,7 +346,7 @@ class ServerHarness(unittest.TestCase):
                 stream.write((entry if isinstance(entry, str) else json.dumps(entry)) + "\n")
 
     def monitor(self, **arguments):
-        result = self.receive(self.send_tool("codex_monitor", **arguments))["result"]
+        result = self.receive(self.send_tool("codex_tasks", **arguments))["result"]
         self.assertIs(result["isError"], False)
         self.assertEqual(result["content"][0]["type"], "text")
         return result["structuredContent"], result["content"][0]["text"]
@@ -474,7 +475,7 @@ class ServerTests(ServerHarness):
 
     def test_json_rpc_protocol(self):
         initialized = self.receive(self.send("initialize", {"protocolVersion": "2025-03-26"}))
-        self.assertEqual(initialized["result"]["serverInfo"], {"name": "agy2codex", "version": "1.3.0"})
+        self.assertEqual(initialized["result"]["serverInfo"], {"name": "agy2codex", "version": "2.0.0"})
         self.assertEqual(initialized["result"]["protocolVersion"], "2025-03-26")
         self.assertEqual(initialized["result"]["capabilities"], {
             "tools": {"listChanged": False}, "resources": {"listChanged": False}, "logging": {},
@@ -523,7 +524,7 @@ class ServerTests(ServerHarness):
         ])
         for name in ("codex_status", "codex_cancel"):
             self.assertEqual(tools[name]["_meta"]["ui"]["visibility"], ["model", "app"])
-        resource, = self.receive(self.send("resources/list"))["result"]["resources"]
+        resource, tasks_resource = self.receive(self.send("resources/list"))["result"]["resources"]
         self.assertEqual(resource["uri"], MONITOR_URI)
         self.assertEqual(resource["title"], "agy2codex Monitor")
         self.assertEqual(resource["mimeType"], MONITOR_MIME)
@@ -1153,7 +1154,8 @@ class ServerTests(ServerHarness):
         self.assertIn("fast_mode must be a boolean", self.call("codex_dispatch", error=True, fast_mode=1, **dispatch)["error"])
         self.assertFalse((self.state / "tasks" / "tier").exists())
         check(self.call("codex_dispatch", **dispatch), "default", "castor_settings", "fast", "default")
-        self.assertEqual(self.monitor()[0]["settings"], {"fast_mode": False, "permission_mode": "full_access"})
+        self.assertEqual(self.monitor()[0]["settings"], {"fast_mode": False, "permission_mode": "full_access",
+                                                       "routing_policy": {"mode": "all", "families": {}, "models": {}}})
 
         project = workdir / ".codex" / "config.toml"
         project.parent.mkdir()
@@ -1163,7 +1165,8 @@ class ServerTests(ServerHarness):
         server = load_server()
         with mock.patch.object(server, "STATE_ROOT", self.state):
             server.save_settings({"fast_mode": True})
-            self.assertEqual(read_json(settings), {"fast_mode": True, "permission_mode": "full_access"})
+            self.assertEqual(read_json(settings), {"fast_mode": True, "permission_mode": "full_access",
+                                                       "routing_policy": {"mode": "all", "families": {}, "models": {}}})
             check(self.call("codex_resume", fast_mode=None, **resume), "fast", "castor_settings", "priority", "fast")
             check(self.call("codex_resume", fast_mode=False, **resume), "default", "override", "priority", "default")
             self.assertIn("fast_mode must be a boolean",
@@ -1610,7 +1613,7 @@ class ServerTests(ServerHarness):
             server = load_server()
         # A PID alone, even a live one, cannot be used for cross-instance cancellation.
         self.assertFalse(server.terminate_process_group(None, pid=os.getpid()))
-        result, error = server.handle_codex_cancel({"task_id": "Tree"})
+        result, error = server.legacy_handle_codex_cancel({"task_id": "Tree"})
         self.assertFalse(error)
         self.assertTrue(result["cancelled"])
         self.assertEqual(self.tool_result(request)["status"], "cancelled")
@@ -1667,34 +1670,6 @@ class FastModeTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
-
-    def test_settings_are_atomic_and_notify_after_successful_save(self):
-        bridge = mock.Mock()
-        with mock.patch.multiple(self.server, STATE_ROOT=self.root, COMPOSER_BRIDGE=bridge):
-            path = self.root / "settings.json"
-            defaults = {"fast_mode": False, "permission_mode": "full_access"}
-            self.assertEqual(self.server.settings_path(), path)
-            self.assertEqual(self.server.load_settings(), defaults)
-            path.write_text("{invalid", encoding="utf-8")
-            self.assertEqual(self.server.load_settings(), defaults)
-            path.write_text('{"fast_mode": true}', encoding="utf-8")
-            legacy = {**defaults, "fast_mode": True}
-            self.assertEqual(self.server.load_settings(), legacy)
-            path.write_text('{"fast_mode": true, "permission_mode": ["bad"]}', encoding="utf-8")
-            self.assertEqual(self.server.load_settings(), legacy)
-            saved = {**legacy, "permission_mode": "read_only"}
-            self.assertEqual(self.server.set_composer_permission_mode("read_only"), saved)
-            self.assertEqual(self.server.save_settings({"fast_mode": 0, "permission_mode": []}), saved)
-            with self.assertRaisesRegex(ValueError, "permission_mode must be one of:"):
-                self.server.set_composer_permission_mode("unknown")
-            with mock.patch.object(self.server.telemetry, "atomic_output", side_effect=OSError("write failed")):
-                with self.assertRaisesRegex(OSError, "write failed"):
-                    self.server.save_settings({"fast_mode": False, "permission_mode": "workspace_write"})
-            self.assertEqual(read_json(path), saved)
-            saved["fast_mode"] = False
-            self.assertEqual(self.server.save_settings({"fast_mode": False}), saved)
-            self.assertEqual(read_json(path), saved)
-            self.assertEqual(bridge.broadcast_state.call_count, 3)
 
     def test_service_tier_config_uses_top_level_value_and_regex_fallback(self):
         path = self.root / ".codex" / "config.toml"

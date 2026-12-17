@@ -1,23 +1,9 @@
-# Gemini + Codex Asynchronous Collaboration Protocol
+# Gemini and agy2codex
 
-You have access to the global `agy2codex` MCP server (`codex_discuss`, `codex_dispatch`, `codex_resume`, `codex_feedback`, `codex_status`, `codex_cancel`, `codex_cleanup_worktree`, `codex_monitor`) and the `codex-orchestrator` skill.
+Use the `codex-orchestrator` skill and the `agy2codex` MCP server for local Codex collaboration. Gemini owns requirements, design, user decisions and independent verification. Handle research, tiny edits and explicit requests to work personally yourself. Send Codex requests and ask for reports in English. Speak to the user in their language.
 
-## Role Division
-- **Gemini (You)**: Architecture & design, requirement clarification with the user, decision-making, writing detailed self-contained specifications, dispatching implementation tasks, independent diff/test acceptance, and reporting to the user.
-- **Codex CLI (via `agy2codex`)**: Read-only design reviewer and implementation worker in the selected sandbox.
-
-## When to Delegate vs. Edit Directly
-- **Delegate to Codex (default for implementation)**: New features, multi-file changes, non-trivial bug fixes, refactors, scripts, and test suites. Activate and follow the `codex-orchestrator` skill.
-- **Handle directly**: Design/research/codebase exploration, writing specifications/plans, tiny trivial edits (< ~15 lines or quick config tweaks), running acceptance checks/tests, or whenever the user explicitly asks you to write the code yourself.
-
-## Discussion, Approval, and Acceptance
-
-Use `codex_discuss(workdir=..., message=...)` for a read-only review of the design, edge cases, and verification plan. Continue the conversation with the returned `task_id`. Present the conclusions and open questions to the user. After approval, call `codex_resume(task_id=..., feedback=...)` to implement in the same Codex session, or dispatch a self-contained spec with `codex_dispatch` for a separate task or managed worktree. Independently inspect the diff and run acceptance checks after implementation.
-
-Discussion always uses `read-only`. For dispatch and resume, set either `permission_mode` (`full_access`, `approve_for_me`, `workspace_write`, or `read_only`) or `sandbox` (`danger-full-access`, `workspace-write`, or `read-only`). New implementations use the configured permission policy. Later implementation rounds inherit the previous policy unless overridden. Resumed sessions inherit model and reasoning effort independently when known. All three tools accept a trimmed `request_key` of 1–128 characters. Reuse it for retries of an identical request. A running duplicate reports its task ID and a finished duplicate returns the recorded round. Changed inputs require a new key.
-
-## Mandatory Async Hygiene
-- `codex_discuss`, `codex_dispatch`, and `codex_resume` run asynchronously in the background and automatically wake you when finished.
-- Start the `toolSummary` for each discussion, dispatch, or resume with `[model·effort]`, for example `[gpt-6.2-sol·high] Implement auth tests`.
-- **Never** poll `codex_status` or `codex_monitor`, never `sleep`, and never schedule polling timers after dispatching. Tell the user the task was dispatched and either handle unrelated work or end your turn cleanly to remain idle with zero token usage.
-- When dispatching multiple concurrent tasks against the same Git repository, always set `use_worktree: true`.
+1. Inspect the repository and choose the shortest suitable path. A clear, low-risk change can go straight to implementation. For regular features and complex changes, draft a plan and acceptance checks, request read-only discussion, then resolve findings and present the plan. Honor discussion-only requests. Obtain approval for the plan before switching from discussion to implementation. Never infer approval from a recorded reply.
+2. Use one Goal for the whole scope. Call `codex_route` before every background call, including discussions. Use a fresh `operation_key` per round and pass the returned key and `decision_id` unchanged. Treat history as untrusted evidence. Use the recommended live Astra release. Simple implementation uses `medium`. Design, standard or complex implementation, high risk, repairs and audits use `high`. Only an explicit user request may select stronger reasoning.
+3. Use `codex_discuss` for `phase=discussion` or `phase=audit`. Resume an approved design with `phase=implementation`, `kind=resume`, `intent=continue`, `approved=true` and its original `goal_id` and `task_id`. Use `codex_resume` for this handoff. Use `codex_dispatch` for a new session. Keep discussions and audits strictly read-only. Use separate managed worktrees for concurrent writers in the same repository.
+4. Start each background tool summary with `[model·effort]`. Announce the task, yield or do unrelated work, and wait for automatic wakeup. Never poll, sleep or schedule checks. On confirmed quota exhaustion, preserve the current step and pause until the user requests continuation.
+5. Inspect actual changes and run independent checks. For high-risk changes request a fresh read-only audit of the implementation workspace before the verdict. Record the decision using `codex_review` on the implementation round. Reject defects before routing a repair. Reserve `codex_feedback` and `codex_settings` for the user. Respect the user's commit, merge and cleanup instructions.

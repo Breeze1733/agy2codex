@@ -822,3 +822,37 @@ def record_feedback(state_root: Path, task_id: str, updates: dict) -> dict:
         "feedback": record["feedback"],
         **{key: meta[key] for key in TOTAL_FIELDS if key != "task_summary"},
     }
+
+
+def is_noisy_warning(message: str) -> bool:
+    return "is ignoring" in message or "--dangerously-bypass-hook-trust" in message
+
+
+def event_error_message(event: dict) -> str:
+    error = event.get("error")
+    message = error.get("message") if isinstance(error, dict) else error
+    if message is not None and (text := str(message).strip()):
+        return text
+    message = event.get("message")
+    return "" if message is None else str(message).strip()
+
+
+def recovered_from_transient_errors(events_path: Path) -> bool:
+    saw_transient_error = saw_turn_completed = pending_error = False
+    try:
+        if not events_path.is_file():
+            return False
+        for event in jsonl(events_path):
+            event_type = event.get("type")
+            if event_type == "turn.failed":
+                return False
+            if event_type == "error":
+                message = event_error_message(event)
+                if message and not is_noisy_warning(message):
+                    saw_transient_error = pending_error = True
+            elif event_type == "turn.completed":
+                saw_turn_completed = True
+                pending_error = False
+    except OSError:
+        return False
+    return saw_transient_error and saw_turn_completed and not pending_error

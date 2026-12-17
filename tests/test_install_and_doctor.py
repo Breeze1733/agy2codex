@@ -10,10 +10,12 @@ import sys
 import tempfile
 import unittest
 from argparse import Namespace
+from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
 from platform_fixture import WINDOWS, environment, platform_shell, script_executable
+from test_v2_core import MODELS, routing, store
 
 ROOT = Path(__file__).resolve().parent.parent
 INSTALL = ROOT / "scripts" / "install.py"
@@ -64,10 +66,16 @@ class ScriptTests(unittest.TestCase):
             self.install_dir / "server.py": ROOT / "mcp" / "server.py",
             self.install_dir / "composer_bridge.py": ROOT / "mcp" / "composer_bridge.py",
             self.install_dir / "composer_widget.js": ROOT / "mcp" / "composer_widget.js",
+            **{self.install_dir / name: ROOT / "mcp" / name
+               for name in ("tasks.html", "v2_store.py", "v2_projection.py", "v2_routing.py")},
             self.install_dir / "telemetry.py": ROOT / "mcp" / "telemetry.py",
             self.install_dir / "castor_platform.py": ROOT / "mcp" / "castor_platform.py",
             self.install_dir / "windows_process.py": ROOT / "mcp" / "windows_process.py",
             self.install_dir / "analytics.py": ROOT / "scripts" / "analytics.py",
+            self.install_dir / "watch.py": ROOT / "scripts" / "watch.py",
+            self.install_dir / "watch_tui.py": ROOT / "scripts" / "watch_tui.py",
+            **{self.install_dir / name: ROOT / "scripts" / name
+               for name in ("hook_v2.py", "watch_legacy.py", "statusline_legacy.py", "analytics_legacy.py")},
             self.install_dir / "hook.py": ROOT / "scripts" / "hook.py",
             self.install_dir / "report.schema.json": ROOT / "mcp" / "report.schema.json",
             self.install_dir / "discuss.schema.json": ROOT / "mcp" / "discuss.schema.json",
@@ -145,7 +153,7 @@ class ScriptTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "{}\n")
         self.assertEqual(result.stderr, "")
-        state = Path(self.env["CODEX_CASTOR_STATE_DIR"]) / "hook_state" / "install-test.json"
+        state = Path(self.env["CODEX_CASTOR_STATE_DIR"]) / "v2" / "hook_state" / "install-test.json"
         self.assertEqual(read_json(state)["transcript_path"], str(transcript))
 
     def installer_with_ui_assets(self):
@@ -191,9 +199,15 @@ class ScriptTests(unittest.TestCase):
         command = [str(python), str(analytics)] if WINDOWS else [str(analytics)]
         result = subprocess.run([*command, "--help"], cwd=self.root, env=self.env, capture_output=True,
                                 text=True, timeout=5, check=True)
-        self.assertIn("{summary,backfill,feedback,export}", result.stdout)
+        self.assertIn("{summary,feedback,export}", result.stdout)
         expected = read_json(EXAMPLE)
         entry = expected["mcpServers"]["agy2codex"]
+        backgrounds = {name: tool["background"] for name, tool in entry["tools"].items()}
+        self.assertEqual(len(backgrounds), 12)
+        self.assertEqual(backgrounds, load_module(DOCTOR).TOOL_BACKGROUNDS)
+        self.assertEqual(backgrounds["codex_settings"], "off")
+        self.assertEqual({name for name, mode in backgrounds.items() if mode == "always"},
+                         {"codex_discuss", "codex_dispatch", "codex_resume"})
         entry["command"] = str(python)
         entry["args"] = [str(self.install_dir / "server.py")]
         entry["env"]["CODEX_BIN"] = str(self.codex)
@@ -253,6 +267,21 @@ class ScriptTests(unittest.TestCase):
                 self.assertEqual(read_json(self.hooks), installed_hooks)
                 self.assertEqual(self.hooks_backup.read_bytes(), original)
 
+    def test_blank_mcp_config_is_treated_as_empty(self):
+        self.config.parent.mkdir(parents=True, exist_ok=True)
+        self.config.write_bytes(b"")
+        missing = self.doctor(expected=1)["mcp_config"]
+        self.assertEqual(missing["status"], "FAIL")
+        self.assertNotIn("Expecting value", missing["message"])
+
+        for blank in (b"", b" \r\n\t", b"\xef\xbb\xbf"):
+            with self.subTest(blank=blank):
+                self.config.write_bytes(blank)
+                self.run_script(INSTALL, "--codex-bin", self.codex)
+                entry = read_json(self.config)["mcpServers"]["agy2codex"]
+                self.assertEqual(entry["timeoutSeconds"], -1)
+                self.assertEqual(self.doctor()["mcp_config"]["status"], "PASS")
+
     def test_existing_markers_are_updated_without_changing_surrounding_bytes(self):
         self.gemini.mkdir()
         before = b"  My rules  \r\n\r\n"
@@ -277,12 +306,32 @@ class ScriptTests(unittest.TestCase):
         installer = load_module(INSTALL)
         self.gemini.mkdir()
         source = RULES_SOURCE.read_text(encoding="utf-8")
-        legacy = f"{source}{installer.LEGACY_REPLY_RULE}\n"
-        for newline in ("\n", "\r\n"):
-            with self.subTest(newline=repr(newline)):
-                self.rules.write_bytes(legacy.replace("\n", newline).encode("utf-8"))
-                self.run_script(INSTALL)
-                self.assertEqual(self.rules.read_text(encoding="utf-8"), f"{START}\n{source}{END}\n")
+        previous = """# Gemini and Codex Castor v2
+
+Use the `codex-orchestrator` skill and `codex-castor` MCP server for implementation, refactoring, substantial fixes and tests. Handle design, specifications, small edits, independent acceptance and user communication directly. Respect requests to implement personally.
+
+1. Before **every** `codex_dispatch` or `codex_resume`, call `codex_route` with `workdir`, `kind`, `intent`, `work_kind`, `complexity`, `risk_level` and a fresh `operation_key`. Pass the returned `decision_id` and `operation_key` to execution. Omitted model and effort use `recommended_route`. Every deviation requires `override_reason`, including `selection_origin="user_specified"`. Hard constraints always apply.
+2. Start the tool summary with `[model·effort]`. Use separate managed worktrees for parallel workers in one repository. Announce the scope and route, then yield or do unrelated work. Wait for automatic wakeup without polling, sleeping or scheduling timers. Use `codex_status` or `codex_monitor` on request.
+3. Inspect the diff and verify the result independently. For each deliverable call `codex_review` with its `round_id` and exactly one action from `accept_final`, `accept_phase`, `reject` or `block`. Use `stop_goal` with a reason to close unfinished work. Record the verification result, objective `root_cause` where applicable and any reviewer rework with `minor_fix_applied`. Never self-rate `routing_fit`.
+4. To repair delivered work, first revise its review with `codex_review(action="reject")`, then `codex_route(kind="resume", intent="repair", goal_id=..., task_id=...)` and `codex_resume`. For new scope in the same session use `codex_route(kind="resume", intent="new_goal", task_id=...)` for a fresh recommendation and a separate Goal.
+5. Only humans provide feedback in Codex Monitor or the CLI. Never call `codex_feedback` as the orchestrator. The hook links conversations and displays wakeups. It captures no first reply (`user_first_prompt`). Star ratings and free tags are unsupported.
+6. Routing and `auto_override` follow the user's `routing_policy` allowlist in `~/.gemini/codex-castor/settings.json`. Only an explicit user request recorded as `selection_origin="user_specified"` with an `override_reason` can bypass the allowlist for one round. Never call `codex_settings` as the orchestrator.
+7. Use `continue` only after `accept_phase` on the latest round. Retry the latest failed attempt with `retry_of_round_id`. Relay any `codex_route` warnings to the user in their language when announcing the route. These are advisory. Proceed without waiting for confirmation or changing settings.
+8. When the user discards unfinished work, cancel any active execution and wait for settlement. Call `codex_review(action="stop_goal", round_id=..., stop_kind="abandoned", stop_reason=...)` on the latest attempt. Use `abandoned` for withdrawn or changed scope, external obstacles or uncertainty. Use `failed` only when execution failed to meet still-valid requirements. Stopping waives outstanding reviews. Start replacement work with `new_goal`. Git rollback alone does not stop a Goal.
+"""
+        versions = [source, previous] + [previous.partition(f"\n{n}. ")[0] + "\n" for n in (6, 7, 8)]
+        for template in versions:
+            for newline in ("\n", "\r\n"):
+                with self.subTest(previous=template == previous, newline=repr(newline)):
+                    legacy = f"{template}{installer.LEGACY_REPLY_RULE}\n"
+                    self.rules.write_bytes(legacy.replace("\n", newline).encode("utf-8"))
+                    self.run_script(INSTALL)
+                    self.assertEqual(self.rules.read_text(encoding="utf-8"), f"{START}\n{source}{END}\n")
+
+        custom = previous.replace("Respect requests", "Custom rule. Respect requests")
+        self.rules.write_text(custom, encoding="utf-8")
+        self.run_script(INSTALL)
+        self.assertTrue(self.rules.read_text(encoding="utf-8").startswith(custom))
 
     def test_wrapper_and_symlink_mode_can_switch_back_to_copies(self):
         if WINDOWS:
@@ -421,8 +470,7 @@ class ScriptTests(unittest.TestCase):
         self.assertEqual(backup.read_bytes(), before_removal)
         self.assertFalse((self.install_dir / "statusline.py").exists())
 
-    @unittest.skipUnless(WINDOWS, "Windows Antigravity command shell")
-    def test_windows_hook_and_statusline_keep_literal_shell_paths(self):
+    def test_hook_and_statusline_keep_literal_shell_paths(self):
         self.gemini = self.home / "Gemini %CASTOR_TEST_MARKER%! '审阅"
         self.env["CASTOR_TEST_MARKER"] = "must not expand"
         self.run_script(INSTALL, "--install-statusline")
@@ -438,12 +486,18 @@ class ScriptTests(unittest.TestCase):
         hook = subprocess.run(platform_shell(hook_command), input=json.dumps(payload), cwd=self.root,
                               env=self.env, capture_output=True, encoding="utf-8", timeout=10, check=True)
         self.assertEqual(hook.stdout, "{}\n")
-        saved = read_json(state / "hook_state" / "windows-shell.json")
+        saved = read_json(state / "v2" / "hook_state" / "windows-shell.json")
         self.assertEqual(saved["transcript_path"], str(transcript))
-        task = state / "tasks" / "live" / "meta.json"
-        task.parent.mkdir(parents=True)
-        task.write_text(json.dumps({"status": "running", "pid": os.getpid(), "current_activity": "审阅"}),
-                        encoding="utf-8")
+        (self.home / "models_cache.json").write_text(json.dumps({"models": MODELS}), encoding="utf-8")
+        with closing(store.open_db(state)) as db:
+            decision = routing.route_decision(db, phase=None, workdir=self.root, kind="dispatch", intent="new_goal",
+                                              work_kind="analysis_review", complexity="standard", codex_home=self.home)
+            row, _ = store.admit_round(
+                db, decision_id=decision["decision_id"], operation_key=decision["operation_key"],
+                task_id="live", requested_workdir=self.root, selection_origin="recommended",
+                selected_model=decision["recommended_model"], selected_effort=decision["recommended_effort"])
+            store.mark_round_running(db, row["round_id"], pid=os.getpid())
+            store.update_round_progress(db, row["round_id"], current_activity="审阅")
         line = subprocess.run(platform_shell(status_command), input='{"terminal_width":120}', cwd=self.root,
                               env=self.env, capture_output=True, encoding="utf-8", timeout=10, check=True)
         self.assertIn("审阅", line.stdout)
@@ -514,7 +568,7 @@ class ScriptTests(unittest.TestCase):
         })
         self.assertTrue(all(item["status"] == "PASS" for item in checks.values()), checks)
         self.assertIn("hook", checks["repo_files"]["message"])
-        for endpoint in ("codex_status", "resources/list", "resources/read", "codex_monitor"):
+        for endpoint in ("codex_status", "resources/list", "resources/read", "codex_monitor", "codex_route"):
             self.assertIn(endpoint, checks["mcp_stdio_handshake"]["message"])
         self.assertFalse(self.gemini.exists())
         self.assertFalse(Path(self.env["CODEX_CASTOR_STATE_DIR"]).exists())
@@ -539,9 +593,20 @@ class ScriptTests(unittest.TestCase):
         self.assertFalse(self.state.exists())
         self.assertFalse(Path(self.env["CODEX_CASTOR_STATE_DIR"]).exists())
 
-    def test_doctor_requires_both_composer_runtime_files(self):
+    def test_upgrade_retires_old_conversation_resolver(self):
+        self.install_dir.mkdir(parents=True)
+        obsolete = self.install_dir / "agy_conversations.py"
+        obsolete.write_text("# previous install", encoding="utf-8")
+        self.run_script(INSTALL, "--dry-run")
+        self.assertTrue(obsolete.exists())
         self.run_script(INSTALL)
-        for filename in ("composer_bridge.py", "composer_widget.js"):
+        self.assertFalse(obsolete.exists())
+        self.assertEqual(self.doctor()["installed_files"]["status"], "PASS")
+
+    def test_doctor_requires_composer_and_v2_runtime_files(self):
+        self.run_script(INSTALL)
+        for filename in ("composer_bridge.py", "composer_widget.js",
+                         "v2_store.py", "v2_projection.py", "v2_routing.py"):
             with self.subTest(filename=filename):
                 target = self.install_dir / filename
                 data = target.read_bytes()
@@ -612,7 +677,7 @@ class ScriptTests(unittest.TestCase):
         self.assertFalse(schema["additionalProperties"])
         self.assertEqual(set(schema["properties"]), set(schema["required"]))
         tools = read_json(self.config)["mcpServers"]["agy2codex"]["tools"]
-        self.assertEqual(len(tools), 8)
+        self.assertEqual(len(tools), 12)
         self.assertEqual(tools["codex_discuss"]["background"], "always")
         discuss.unlink()
         self.assertIn("discuss.schema.json", self.doctor(expected=1)["installed_files"]["message"])
@@ -630,6 +695,21 @@ class ScriptTests(unittest.TestCase):
         config["mcpServers"]["agy2codex"]["timeoutSeconds"] = 10
         self.config.write_text(json.dumps(config), encoding="utf-8")
         self.assertIn("timeoutSeconds", self.doctor(expected=1)["mcp_config"]["message"])
+
+    def test_doctor_rejects_incorrect_tool_visibility(self):
+        doctor = load_module(DOCTOR)
+        server = self.root / "bad-visibility.py"
+        for name in ("codex_feedback", "codex_settings", "codex_review"):
+            with self.subTest(name=name):
+                server.write_text(
+                    f"import sys\nsys.path.insert(0, {str(ROOT / 'mcp')!r})\nimport server\n"
+                    f"tool = next(t for t in server.TOOL_DEFINITIONS if t['name'] == {name!r})\n"
+                    "tool['_meta']['ui']['visibility'] = ['model', 'app']\nserver.main()\n",
+                    encoding="utf-8")
+                with mock.patch.dict(os.environ, self.env):
+                    result = doctor.check_handshake(server)
+                self.assertEqual(result["status"], "FAIL")
+                self.assertIn(name, result["message"])
 
     def test_doctor_times_out_and_stops_unresponsive_server(self):
         doctor = load_module(DOCTOR)

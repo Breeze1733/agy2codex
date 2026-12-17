@@ -33,6 +33,32 @@ def status_text(status, lang):
     return ZH_STATUSES.get(status, status) if lang == "zh" else status
 
 
+def use_legacy_cli(command):
+    """Select the direct-task reader for older installations or an explicit --legacy."""
+    import argparse
+
+    if "--legacy" in sys.argv[1:]:
+        sys.argv.remove("--legacy")
+        return True
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    parser.add_argument("--state-dir", default=os.environ.get("CODEX_CASTOR_STATE_DIR", "~/.gemini/codex-castor"))
+    parser.add_argument("-f", "--follow", nargs="?")
+    args, rest = parser.parse_known_args()
+    root = Path(args.state_dir).expanduser()
+    if set(rest).intersection({"--tui", "--view", "--goal", "--task", "--include-archived", "--demo", "--plain"}):
+        return False
+    if args.follow and Path(args.follow).name == args.follow and (root / "tasks" / args.follow / "meta.json").is_file():
+        return not (root / "v2" / "tasks" / args.follow).exists()
+    if (root / "v2" / "castor.db").is_file():
+        return False
+    if command == "analytics" and set(rest).intersection({
+        "backfill", "--rating", "--verdict", "--tags", "--notes", "--user-prompt", "--round", "--model",
+        "--effort", "--md", "--csv",
+    }):
+        return True
+    return any((root / "tasks").glob("*/meta.json"))
+
+
 def configure_stdio():
     if WINDOWS:
         sys.stdin.reconfigure(encoding="utf-8")

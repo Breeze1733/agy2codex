@@ -344,7 +344,7 @@ class McpTelemetryTests(test_server.ServerHarness):
             self.assertTrue((self.state / name).is_file())
         tools = self.receive(self.send("tools/list"))["result"]["tools"]
         tool = next(item for item in tools if item["name"] == "codex_feedback")
-        self.assertEqual(tool["_meta"]["ui"]["visibility"], ["model", "app"])
+        self.assertEqual(tool["_meta"]["ui"]["visibility"], ["app"])
         prompt = "  Can you also run the full suite?\n"
         result = self.receive(self.send_tool(
             "codex_feedback", task_id="tracked", rating=3, verdict="rework", tags=["reviewed"],

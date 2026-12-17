@@ -42,6 +42,22 @@
         "codex_monitor": {
           "eager": true,
           "background": "off"
+        },
+        "codex_route": {
+          "eager": true,
+          "background": "off"
+        },
+        "codex_review": {
+          "eager": true,
+          "background": "off"
+        },
+        "codex_settings": {
+          "eager": true,
+          "background": "off"
+        },
+        "codex_tasks": {
+          "eager": true,
+          "background": "off"
         }
       }
     }

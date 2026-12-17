@@ -2,21 +2,131 @@
 """Watch agy2codex tasks or follow a task's Codex event stream."""
 
 import argparse
-from itertools import islice
+from contextlib import closing
 import json
 import math
 import os
+from pathlib import Path
 import re
 import shlex
+import sqlite3
 import sys
 import time
 
-from statusline import (
-    LIVE_STATUSES, ZH_ACTIVITY, TaskSettings, activity, clean, clock, codex_home, config_differences,
-    elapsed, localize_activity, object_value, pid_alive, read_meta, recency, reverse_lines, scan_tasks,
-    state_dir, timestamp, trim,
-)
+HERE = Path(__file__).resolve().parent
+MCP_DIR = HERE if (HERE / "server.py").is_file() else HERE.parent / "mcp"
+for directory in (MCP_DIR, HERE):
+    if str(directory) not in sys.path:
+        sys.path.insert(0, str(directory))
+
 from castor_platform import configure_stdio, enable_terminal_sequences, resolve_locale, status_text
+import v2_projection
+import v2_store
+
+
+LIVE_STATUSES = v2_store.ACTIVE_EXEC_STATUSES
+
+
+def state_dir():
+    return os.path.expanduser(os.environ.get("CODEX_CASTOR_STATE_DIR", "~/.gemini/codex-castor"))
+
+
+def codex_home():
+    return os.path.expanduser(os.environ.get("CODEX_HOME", "~/.codex"))
+
+
+def object_value(value):
+    return value if isinstance(value, dict) else {}
+
+
+def scan_tasks(root, *, all_rounds=False, task_id=None):
+    """Yield each goal's latest matching round, or all rounds for event following."""
+    root = Path(root)
+    with closing(v2_store.open_db(root)) as conn:
+        goals = v2_projection.list_projected_goals(conn)
+    for goal in reversed(goals):
+        for row in reversed(goal["rounds"]):
+            if task_id and row["task_id"] != task_id:
+                continue
+            yield v2_store.v2_tasks_root(root) / row["task_id"], dict(
+                row, title=goal["title"], project=goal["project"], goal_status=goal["goal_status"],
+                status_reason=goal["status_reason"], round_count=goal["round_count"], archived=goal["archived"],
+                stop_kind=goal["stop_kind"], stop_reason=goal["stop_reason"],
+                alive=row["exec_status"] in LIVE_STATUSES)
+            if not all_rounds:
+                break
+
+
+def recency(task):
+    return task["finished_at"] or task["last_activity_at"] or task["started_at"] or task["created_at"]
+
+
+def config_differences(task):
+    return [task["config_" + key] for key in ("model", "effort")
+            if task.get("config_" + key) and task["config_" + key] != task.get("effective_" + key)]
+
+
+def timestamp(value):
+    if not isinstance(value, str):
+        return None
+    from datetime import datetime, timezone
+
+    try:
+        parsed = datetime.fromisoformat(value[:-1] + "+00:00" if value.endswith("Z") else value)
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.timestamp()
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+def elapsed(task, now):
+    if not task["alive"]:
+        return task.get("duration_seconds")
+    start = timestamp(task.get("started_at") or task.get("created_at"))
+    return max(0, now - start) if start is not None else None
+
+
+def clock(seconds):
+    if seconds is None:
+        return "—"
+    minutes, seconds = divmod(int(seconds), 60)
+    hours, minutes = divmod(minutes, 60)
+    return (f"{hours:02d}:" if hours else "") + f"{minutes:02d}:{seconds:02d}"
+
+
+def clean(value):
+    # Keep terminal control characters from task output out of the display.
+    return "".join(ch if ch.isprintable() or ch == "\u200d" else " " for ch in str(value)).strip()
+
+
+ANSI_ESCAPE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+
+
+def activity(task):
+    return clean(task.get("error_message") or task.get("report_summary") or task.get("current_activity") or ("等待活动" if resolve_locale() == "zh" else "Waiting for activity"))
+
+
+def fast_mode(task):
+    return bool(task.get("fast_mode")) or str(task.get("effective_service_tier") or "").lower() in ("fast", "priority")
+
+
+def display_width(text):
+    from unicodedata import combining, east_asian_width
+
+    return sum(0 if combining(ch) or ch in "\ufe0e\ufe0f\u200d"
+               else 2 if east_asian_width(ch) in ("W", "F") else 1 for ch in text)
+
+
+def trim(text, width):
+    if display_width(text) <= width:
+        return text
+    used = 0
+    for index, char in enumerate(text):
+        used += display_width(char)
+        if used >= width:
+            return text[:index].rstrip() + "…"
+    return text
 
 
 ICONS = {"completed": "✓", "failed": "✗", "cancelled": "⊘", "interrupted": "⊘"}
@@ -25,116 +135,85 @@ USAGE_FIELDS = (
     ("input_tokens", "input"), ("output_tokens", "output"),
     ("cached_input_tokens", "cached"), ("reasoning_output_tokens", "reasoning"),
 )
-ZH_USAGE_LABELS = {"input": "输入", "output": "输出", "cached": "缓存", "reasoning": "推理"}
 
 
 def paint(text, code, color):
     return f"\x1b[{code}m{text}\x1b[0m" if color else text
 
 
-def model_line(task, lang="en"):
-    model = clean(task.get("effective_model") or status_text("unknown", lang))
-    effort = clean(task.get("effective_reasoning_effort") or status_text("unknown", lang))
-    sources = list(dict.fromkeys(clean(task[key]) for key in ("model_source", "reasoning_effort_source")))
+def model_line(task):
+    model = clean(task.get("effective_model") or "—")
+    effort = clean(task.get("effective_effort") or "—")
     defaults = ", ".join(map(clean, config_differences(task)))
     override = f" · ≠ config.toml ({defaults})" if defaults else ""
-    return f"{model} · {effort} [{'/'.join(sources)}]{override}"
+    return f"{model} · {effort}{' · Fast' if fast_mode(task) else ''}{override}"
 
 
-def usage_line(value, lang="en"):
-    usage = object_value(value)
-    labels = ZH_USAGE_LABELS if lang == "zh" else {}
-    counts = [f"{usage[key]:,} {labels.get(label, label)}"
-              for key, label in USAGE_FIELDS if type(usage.get(key)) is int]
-    if not counts:
+def usage_line(value):
+    usage, _ = v2_store.normalize_usage_preserve_null(value)
+    if not usage:
         return ""
-    total = sum(usage[key] for key, _ in USAGE_FIELDS[:2] if type(usage.get(key)) is int)
-    return f"{total:,} tokens ({', '.join(counts)})"
+    counts = [f"{usage[key]:,} {label}" for key, label in USAGE_FIELDS if usage[key] is not None]
+    total = usage["total_tokens"]
+    label = "—" if total is None else f"{total:,}"
+    return label + " tokens" + (f" ({', '.join(counts)})" if counts else "")
 
 
-def task_view(task, settings, now, lang="en"):
-    settings.enrich(task)
-    task["elapsed_seconds"] = elapsed(task, now)
-    task["status"] = task.get("status") or "unknown"
-    if task.get("status") in LIVE_STATUSES and not task["alive"]:
-        task["status"] = "interrupted"
-    task["current_activity"] = activity(task, lang)
-    task["workdir"] = task.get("effective_workdir") or task.get("requested_workdir") or task.get("workdir")
-    task["worktree_branch"] = object_value(task.get("worktree")).get("branch") or task.get("worktree_branch")
-    return task
+def task_view(task, now):
+    return dict(task, elapsed_seconds=elapsed(task, now), current_activity=activity(task),
+                workdir=task.get("effective_workdir") or task.get("requested_workdir"),
+                worktree_branch=object_value(task.get("worktree_info")).get("branch"))
 
 
-def legacy_activities(directory, task, lang="en"):
-    if "recent_activities" in task:
-        return
-    task["recent_activities"] = entries = []
-    path = os.path.join(directory, f"events-r{round_number(task)}.jsonl")
-    try:
-        with open(path, "rb") as stream:
-            for line in islice(reverse_lines(stream), 32):
-                try:
-                    event = object_value(json.loads(line))
-                except ValueError:
-                    continue
-                text = summarize_event(event, lang)
-                if text:
-                    entries.append({"ts": event.get("timestamp") or event.get("ts"),
-                                    "kind": event.get("type"), "text": text})
-                if len(entries) == 4:
-                    break
-    except OSError:
-        pass
-    entries.reverse()
+def task_rows(root, *, task_id=None):
+    return sorted(scan_tasks(root, task_id=task_id), key=lambda row: (row[1]["alive"], recency(row[1])), reverse=True)
 
 
-def task_rows(root):
-    return sorted(scan_tasks(root), key=lambda row: (row[1]["alive"], recency(row[1])), reverse=True)
-
-
-def event_clock(value, fallback=None):
+def event_clock(value, fallback=None, *, local=False):
     epoch = timestamp(value)
-    return time.strftime("%H:%M:%S", time.gmtime(epoch if epoch is not None else fallback))
+    convert = time.localtime if local else time.gmtime
+    return time.strftime("%H:%M:%S", convert(epoch if epoch is not None else fallback))
 
 
-def render_frame(tasks, active_count, total, color, lang):
-    chinese = lang == "zh"
-    heading = paint("AGY2CODEX · 实时监控" if chinese else "AGY2CODEX · LIVE WATCH", "1;36", color)
+def render_frame(tasks, active_count, total, color):
+    zh = resolve_locale() == "zh"
+    heading = paint("AGY2CODEX · 实时监控" if zh else "AGY2CODEX · LIVE WATCH", "1;36", color)
     now = time.strftime("%H:%M:%S", time.gmtime())
-    counts = f"运行中：{active_count} · 总计：{total}" if chinese else f"Active: {active_count} · Total: {total}"
+    counts = f"运行中 {active_count} · 共 {total}" if zh else f"Active: {active_count} · Total: {total}"
     lines = [f"{heading}  |  {counts}  |  UTC {now}"]
     if not tasks:
-        lines += ["", "暂无可显示任务。" if chinese else "No tasks to display."]
+        lines += ["", "暂无任务。" if zh else "No tasks to display."]
     previous = None
     for task in tasks:
         active = task["alive"]
         if active != previous:
-            running, finished = ("运行中的任务", "最近完成的任务") if chinese else ("Running tasks", "Recent finished tasks")
-            lines += ["", running if active else finished]
+            section = ("运行中" if active else "最近结束") if zh else ("Running tasks" if active else "Recent finished tasks")
+            lines += ["", section]
             previous = active
-        status = clean(task.get("status") or "unknown")
+        status = clean(task["exec_status"])
         icon = "●" if active else ICONS.get(status, "·")
-        name = status_text(status, lang) if chinese else status.upper()
-        label = paint(f"{icon} {name}", "36" if active else "2", color)
-        title = f"{label}  {clean(task['task_id'])}  r{clean(task.get('round') or 1)}"
+        label = paint(f"{icon} {status_text(status, resolve_locale()).upper()}", "36" if active else "2", color)
+        title = f"{label}  {clean(task['task_id'])}  r{task['task_seq']} · {clean(task['title'] or task['goal_id'])}"
+        if task.get("archived"):
+            title += " [已归档]" if zh else " [Archived]"
         duration = clock(task["elapsed_seconds"])
         if active:
-            lines += [f"{title}  {duration}", f"  {model_line(task, lang)}"]
+            lines += [f"{title}  {duration}", f"  {model_line(task)}"]
             location = task["worktree_branch"] or task["workdir"]
             if location:
                 lines.append(f"  {clean(location)}")
-            activity_label = "当前活动：" if chinese else "Current Activity: "
-            lines.append(f"  {activity_label}{task['current_activity']}")
+            lines.append(("  当前活动：" if zh else "  Current Activity: ") + task["current_activity"])
             for entry in (task.get("recent_activities") or [])[-4:]:
                 entry = object_value(entry)
                 if entry.get("text"):
                     event_time = timestamp(entry.get("ts"))
                     stamp = f"[{event_clock(None, event_time)}] " if event_time is not None else ""
-                    text = trim(localize_activity(clean(entry["text"]), lang), SNIPPET_WIDTH)
+                    text = trim(clean(entry["text"]), SNIPPET_WIDTH)
                     lines.append(f"    {stamp}{text}")
         else:
-            tokens = usage_line(task.get("usage"), lang)
+            tokens = usage_line(task.get("usage"))
             suffix = f" · {tokens}" if tokens else ""
-            lines += [f"{title}  {model_line(task, lang)} · {duration}{suffix}", f"  {task['current_activity']}"]
+            lines += [f"{title}  {model_line(task)} · {duration}{suffix}", f"  {task['current_activity']}"]
     return "\n".join(lines) + "\n"
 
 
@@ -151,15 +230,7 @@ def unwrap_command(command):
     return trim(clean(command), SNIPPET_WIDTH)
 
 
-def exit_suffix(code, lang):
-    if type(code) is not int:
-        return ""
-    return f"（退出码 {code}）" if lang == "zh" else f" (exit {code})"
-
-
-def summarize_event(event, lang="en"):
-    chinese = lang == "zh"
-    events = ZH_ACTIVITY if chinese else {}
+def summarize_event(event):
     kind = event.get("type")
     item = object_value(event.get("item"))
     item_type = item.get("type")
@@ -170,61 +241,110 @@ def summarize_event(event, lang="en"):
                 return f"▶ {command}"
             code = item.get("exit_code")
             icon = "✓" if code == 0 else "✗"
-            return f"{icon} {command}{exit_suffix(code, lang)}"
+            return f"{icon} {command}" + (f" (exit {code})" if type(code) is int else "")
         if kind == "item.completed":
             if item_type == "file_change":
                 changes = [object_value(change) for change in item.get("changes") or []]
                 paths = ", ".join(clean(change["path"]) for change in changes if change.get("path"))
-                if chinese:
-                    return f"✎ 已修改 {paths}" if paths else "✎ 文件变更"
                 return f"✎ changed {paths}" if paths else "✎ file changes"
             if item_type == "agent_message":
                 return f"💬 {trim(clean(item.get('text') or ''), SNIPPET_WIDTH)}"
             if item_type == "error":
-                fallback = "操作失败" if chinese else "Item failed"
-                return f"✗ {trim(clean(item.get('message') or fallback), SNIPPET_WIDTH)}"
+                return f"✗ {trim(clean(item.get('message') or 'Item failed'), SNIPPET_WIDTH)}"
             if item_type:
-                return f"· {clean(item_type)} {'已完成' if chinese else 'completed'}"
+                return f"· {clean(item_type)} completed"
     elif kind == "turn.completed":
-        tokens = usage_line(event.get("usage"), lang)
-        label = events.get(kind, kind)
-        return f"✓ {label} · {tokens}" if tokens else f"✓ {label}"
+        tokens = usage_line(event.get("usage"))
+        return f"✓ turn.completed · {tokens}" if tokens else "✓ turn.completed"
     elif kind in ("turn.failed", "error"):
-        message = object_value(event.get("error")).get("message") or event.get("message") or events.get(kind, kind)
+        message = object_value(event.get("error")).get("message") or event.get("message") or kind
         return f"✗ {trim(clean(message), SNIPPET_WIDTH)}"
     elif kind in ("turn.started", "thread.started"):
-        return events.get(kind, kind)
+        return clean(kind)
     return ""
 
 
-def round_number(task):
-    value = task.get("round")
-    return value if type(value) is int and value > 0 else 1
+def follow_event(event, pending):
+    """Reuse the monitor's event parser for rich items, retaining classic CLI output."""
+    from server import _extract_report_summary, stream_item
+
+    kind = event.get("type")
+    item = object_value(event.get("item"))
+    item_type = item.get("type")
+    if kind in ("turn.failed", "error") or item_type == "error":
+        entry = stream_item(event, 1, None, None)
+        return f"✗ {trim(clean(entry['body']), SNIPPET_WIDTH)}" if entry else ""
+    if item_type in ("reasoning", "web_search", "mcp_tool_call") and kind == "item.started":
+        item_id = item.get("id")
+        entry = stream_item(event, 1, None, None)
+        if isinstance(item_id, (int, str)) and entry:
+            pending[item_id] = entry
+        return ""
+    if kind == "item.completed" and item_type in ("agent_message", "reasoning", "web_search", "mcp_tool_call"):
+        item_id = item.get("id")
+        prior = pending.pop(item_id, None) if isinstance(item_id, (int, str)) else None
+        entry = stream_item(event, 1, None, prior)
+        if entry and entry["kind"] == "report":
+            meta = entry["meta"]
+            summary = _extract_report_summary(item.get("text")) or clean(entry["body"])
+            lines = [f"✦ Final Report [{clean(meta['status'])}]: {summary}"]
+            for label, value in (("files", meta.get("files_changed")), ("tests", meta.get("tests_summary")),
+                                 ("open issues", meta.get("open_issues"))):
+                if value:
+                    if isinstance(value, list):
+                        value = ", ".join(map(clean, value))
+                    lines.append(f"  {label}: {trim(clean(value), SNIPPET_WIDTH)}")
+            return "\n".join(lines)
+        if item_type != "agent_message":
+            if not entry:
+                return ""
+            icon = {"reasoning": "💭", "search": "🔎", "tool": "⚙"}[entry["kind"]]
+            title = entry["body"] or entry["title"]
+            if entry["kind"] == "tool" and entry["meta"].get("server"):
+                title = f"{entry['meta']['server']} · {title}"
+            return f"{icon} {trim(clean(title), SNIPPET_WIDTH)}"
+    return summarize_event(event)
 
 
-def print_header(task, color, now, lang):
-    heading = "实时追踪" if lang == "zh" else "FOLLOW"
-    label = f"AGY2CODEX · {heading}  {clean(task['task_id'])}  r{round_number(task)}"
+def print_stderr_tail(path, number):
+    from server import noisy_warning
+
+    try:
+        with path.open("rb") as stream:
+            stream.seek(max(0, stream.seek(0, os.SEEK_END) - 16384))
+            lines = stream.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return
+    tail = [line for raw in lines if (line := clean(ANSI_ESCAPE.sub("", raw))) and not noisy_warning(line)]
+    if tail:
+        print(f"Stderr output · r{number}", flush=True)
+        for line in tail[-10:]:
+            print(f"  {trim(line, SNIPPET_WIDTH)}", flush=True)
+
+
+def print_header(task, color, now, *, local=False):
+    label = f"AGY2CODEX · FOLLOW  {clean(task['task_id'])}  r{task['task_seq']}"
     print(paint(label, "1;36", color))
     location = " · ".join(clean(task[key]) for key in ("workdir", "worktree_branch") if task.get(key))
     if location:
         print(f"  {location}")
-    print(f"  {model_line(task, lang)}")
-    elapsed_label, event_label = ("已耗时", "事件时间为 UTC") if lang == "zh" else ("Elapsed", "Event times in UTC")
-    print(f"  {elapsed_label} {clock(elapsed(task, now))} · {event_label}", flush=True)
+    print(f"  {model_line(task)}")
+    print(f"  Elapsed {clock(elapsed(task, now))} · Event times in {'local time' if local else 'UTC'}", flush=True)
 
 
-def event_logs(directory, first_round):
-    with os.scandir(directory) as entries:
-        logs = []
-        for entry in entries:
-            match = re.fullmatch(r"events-r(\d+)\.jsonl", entry.name)
-            if match and entry.is_file() and int(match[1]) >= first_round:
-                logs.append((int(match[1]), entry.path))
-    return sorted(logs)
+def artifact(root, task, key):
+    if not task.get(key):
+        return None
+    directory = v2_store.v2_tasks_root(Path(root)) / task["task_id"]
+    path = Path(task[key])
+    if (directory.parent.resolve() == v2_store.v2_tasks_root(Path(root)).resolve()
+            and not directory.is_symlink() and not directory.parent.is_symlink()
+            and path.resolve().parent == directory.resolve() and path.is_file()):
+        return path
+    return None
 
 
-def tail_events(path, cursor, final, color, lang):
+def tail_events(path, cursor, final, color, *, local=False):
     try:
         with open(path, "rb") as stream:
             state = os.fstat(stream.fileno())
@@ -232,6 +352,7 @@ def tail_events(path, cursor, final, color, lang):
             offset = cursor[1] if cursor and cursor[0] == identity and cursor[1] <= state.st_size else 0
             stream.seek(offset)
             saw_usage = bool(offset and cursor[2])
+            pending = cursor[3] if offset else {}
             for line in iter(stream.readline, b""):
                 if not final and not line.endswith(b"\n"):
                     break
@@ -240,99 +361,86 @@ def tail_events(path, cursor, final, color, lang):
                     event = object_value(json.loads(line))
                 except ValueError:
                     continue
-                summary = summarize_event(event, lang)
+                summary = follow_event(event, pending)
                 if summary:
-                    stamp = event_clock(event.get("timestamp") or event.get("ts"))
+                    stamp = event_clock(event.get("timestamp") or event.get("ts"), local=local)
                     print(f"[{stamp}] {paint(summary, '36', color) if summary.startswith('▶') else summary}", flush=True)
                 if event.get("type") == "turn.completed" and usage_line(event.get("usage")):
                     saw_usage = True
-            return identity, offset, saw_usage
+            return identity, offset, saw_usage, pending
     except OSError:
         return cursor
 
 
 def follow(args, color):
-    lang = args.lang
-    rows = task_rows(args.state_dir)
-    match = next(((directory, task) for directory, task in rows
-                  if args.follow == "auto" or task["task_id"] == args.follow), None)
-    if match is None:
-        empty, missing = (("未找到 Codex 任务。", "未找到 Codex 任务：") if lang == "zh" else
-                          ("No Codex tasks found.", "Codex task not found: "))
-        print(empty if args.follow == "auto" else missing + clean(args.follow), file=sys.stderr)
+    rows = [t for _, t in scan_tasks(args.state_dir, all_rounds=True)]
+    target = args.follow if args.follow != "auto" else args.goal or args.task or "auto"
+    # Several rounds may settle in the same second. Use the sequence of the requested path.
+    def order(row):
+        if target == row["task_id"]:
+            return row["task_seq"],
+        if target == row["goal_id"]:
+            return row["goal_seq"],
+        return row["alive"], recency(row)
+
+    rows = sorted((row for row in rows if target in ("auto", row["task_id"], row["goal_id"], row["round_id"])),
+                  key=order, reverse=True)
+    first = rows[0] if rows else None
+    if not first:
+        zh = resolve_locale() == "zh"
+        if target == "auto":
+            message = "未找到 Codex 任务。" if zh else "No Codex tasks found."
+        else:
+            message = f"未找到 Codex 任务：{clean(target)}" if zh else f"Codex task not found: {clean(target)}"
+        print(message, file=sys.stderr)
         return 1
-    directory, task = match
-    meta_path = os.path.join(directory, "meta.json")
-    task_id = task["task_id"]
-    first_round = round_number(task)
+    by_goal = target == first["goal_id"]
+    identity, sequence = ("goal_id", "goal_seq") if by_goal else ("task_id", "task_seq")
+    next_seq = first[sequence]
+    cursor = None
     banner = None
-    reported_end = None
-    cursors = {}
     while True:
-        latest = read_meta(meta_path)
-        if not latest:
-            if not os.path.isdir(directory):
-                print("Codex 任务已移除。" if lang == "zh" else "Codex task was removed.", flush=True)
-                return 0
-            time.sleep(args.interval)
-            continue
-        latest["task_id"] = task_id
-        now = time.time()
-        status = latest.get("status")
-        latest["alive"] = status in LIVE_STATUSES and pid_alive(latest.get("pid"), latest.get("windows_job"))
-        updated = timestamp(latest.get("updated_at") or latest.get("created_at"))
-        # The process may exit before the server finishes writing its final metadata.
-        stale = not latest["alive"] and updated is not None and now - updated > 30
-        terminal = status not in LIVE_STATUSES or stale
-        view = task_view(latest, TaskSettings(args.codex_home), now, lang)
-        current_round = round_number(view)
-        signature = (current_round, model_line(view))
-        if signature != banner:
-            print_header(view, color, now, lang)
-            banner = signature
-        try:
-            logs = event_logs(directory, first_round)
-        except OSError:
-            logs = []
-        for number, path in logs:
-            # A new log can appear after we read the previous round's metadata.
-            final = number < current_round or (number == current_round and terminal)
-            cursor = tail_events(path, cursors.get(path), final, color, lang)
-            if cursor is not None:
-                cursors[path] = cursor
-        if terminal and reported_end != (current_round, view["status"]):
-            reported_end = (current_round, view["status"])
-            code = view.get("exit_code")
-            status = status_text(clean(view["status"]), lang)
-            print(f"{ICONS.get(view['status'], '·')} {status}{exit_suffix(code, lang)}", flush=True)
-            saw_usage = any(cursors.get(path, (None, 0, False))[2] for number, path in logs
-                            if number == current_round)
-            tokens = usage_line(view.get("usage"), lang)
-            if tokens and not saw_usage:
-                print(tokens, flush=True)
-        if terminal and not args.keep_open:
+        matches = sorted((t for t in rows if t[identity] == first[identity] and t[sequence] >= next_seq),
+                         key=lambda t: t[sequence])
+        for row in matches:
+            view = task_view(row, time.time())
+            signature = row["round_id"], model_line(view)
+            if banner != signature:
+                print_header(view, color, time.time(), local=args.local_time)
+                banner = signature
+            path = artifact(args.state_dir, row, "events_file")
+            if path:
+                cursor = tail_events(path, cursor, not row["alive"], color, local=args.local_time)
+            if row["alive"]:
+                break
+            status, code = row["exec_status"], row["exit_code"]
+            suffix = f" (exit {code})" if code is not None else ""
+            print(f"{ICONS.get(status, '·')} {status}{suffix}", flush=True)
+            if not (cursor and cursor[2]) and usage_line(row["usage"]):
+                print(usage_line(row["usage"]), flush=True)
+            if status == "failed" and (stderr := artifact(args.state_dir, row, "stderr_file")):
+                print_stderr_tail(stderr, row["task_seq"])
+            next_seq = row[sequence] + 1
+            cursor = None
+        if matches and not matches[-1]["alive"] and not args.keep_open:
             return 0
         time.sleep(args.interval)
+        rows = [t for _, t in scan_tasks(args.state_dir, all_rounds=True)]
 
 
 def dashboard(args, color, tty):
-    lang = "en" if args.json else args.lang
     while True:
-        rows = task_rows(args.state_dir)
-        active = sum(task["alive"] for _, task in rows)
-        total = len(rows)
+        rows = [t for _, t in task_rows(args.state_dir, task_id=args.task)
+                if (args.include_archived or args.goal or args.task or not t["archived"])
+                and (not args.goal or args.goal == t["goal_id"])]
+        active = sum(task["alive"] for task in rows)
         now = time.time()
-        settings = TaskSettings(args.codex_home)
-        visible = rows if args.json else [(directory, task) for directory, task in rows
-                                          if not args.active_only or task["alive"]][:args.limit]
-        tasks = []
-        for directory, task in visible:
-            legacy_activities(directory, task, lang)
-            tasks.append(task_view(task, settings, now, lang))
+        visible = [task for task in rows if not args.active_only or task["alive"]]
+        tasks = [task_view(task, now) for task in visible[:args.limit]]
         if args.json:
-            print(json.dumps({"active_count": active, "total": total, "tasks": tasks}, ensure_ascii=False))
+            print(json.dumps(dict(schema_version=2, active_count=active, total=len(rows), tasks=tasks), ensure_ascii=False))
             return 0
-        frame = render_frame(tasks, active, total, color, lang)
+        frame = render_frame(tasks, active, len(rows), color)
         sys.stdout.write(("\x1b[H\x1b[J" if tty and not args.once else "") + frame)
         sys.stdout.flush()
         if args.once:
@@ -341,12 +449,17 @@ def dashboard(args, color, tty):
 
 
 def main():
+    from castor_platform import use_legacy_cli
+
+    if use_legacy_cli("watch"):
+        from watch_legacy import main as legacy_main
+        return legacy_main()
     configure_stdio()
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, epilog="Use --legacy to read direct tasks and pre-v2 history.")
     parser.add_argument("--state-dir", default=state_dir())
     parser.add_argument("--codex-home", default=codex_home())
-    parser.add_argument("--interval", type=float, default=0.5)
-    parser.add_argument("--limit", type=int, default=8)
+    parser.add_argument("--interval", type=float, help="Override the polling interval in seconds")
+    parser.add_argument("--limit", type=int, help="Limit displayed tasks (plain: 8, TUI: 200)")
     parser.add_argument("--active-only", action="store_true")
     parser.add_argument("--once", action="store_true")
     parser.add_argument("-f", "--follow", nargs="?", const="auto", metavar="TASK_ID")
@@ -355,23 +468,49 @@ def main():
     colors.add_argument("--no-color", action="store_true")
     colors.add_argument("--color", action="store_true")
     parser.add_argument("--json", action="store_true", help="Emit all tasks as JSON with --once")
-    parser.add_argument("--lang", choices=("zh", "en"), default=None)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--tui", action="store_true", help="Open the interactive terminal monitor")
+    mode.add_argument("--plain", action="store_true", help="Use the classic text dashboard")
+    mode.add_argument("--demo", action="store_true", help="Open the interactive monitor with sample tasks")
+    target = parser.add_mutually_exclusive_group()
+    target.add_argument("--goal", metavar="GOAL_ID")
+    target.add_argument("--task", metavar="TASK_ID", help="Open the named session in the TUI")
+    parser.add_argument("--view", choices=("goals", "tasks", "analytics"), default="goals", help="Initial TUI view")
+    parser.add_argument("--include-archived", action="store_true", help="Include manually archived goals in the list")
+    parser.add_argument("--local-time", action="store_true", help="Use local event times in --follow")
+    parser.add_argument("--lang", choices=("zh", "en"))
     args = parser.parse_args()
-    args.lang = resolve_locale(args.lang)
-    if not math.isfinite(args.interval) or args.interval <= 0 or args.limit < 1:
-        parser.error("--interval 和 --limit 必须为正数" if args.lang == "zh" else "--interval and --limit must be positive")
+    if args.lang:
+        os.environ["CODEX_CASTOR_LANG"] = args.lang
+    if ((args.interval is not None and (not math.isfinite(args.interval) or args.interval <= 0))
+            or (args.limit is not None and args.limit < 1)):
+        parser.error("--interval and --limit must be positive")
     if args.json and (not args.once or args.follow is not None):
-        parser.error("--json 仅可在仪表板模式下与 --once 一起使用" if args.lang == "zh" else
-                     "--json requires dashboard mode with --once")
+        parser.error("--json requires dashboard mode with --once")
     args.state_dir = os.path.expanduser(args.state_dir)
     args.codex_home = os.path.expanduser(args.codex_home)
     tty = enable_terminal_sequences()
+    plain = args.plain or args.once or args.json or args.follow is not None
+    if plain and (args.tui or args.demo):
+        parser.error("--tui and --demo require interactive monitor mode")
     color = args.color or (tty and not args.no_color and "NO_COLOR" not in os.environ)
     try:
+        if not plain and (args.tui or args.demo or (tty and sys.stdin.isatty())):
+            if not tty or not sys.stdin.isatty():
+                parser.error("the interactive monitor requires a terminal with ANSI support")
+            from watch_tui import run_monitor
+
+            return run_monitor(args, color and "NO_COLOR" not in os.environ)
+        args.interval = args.interval if args.interval is not None else 0.5
+        if args.limit is None and not args.json:
+            args.limit = 8
         return follow(args, color) if args.follow is not None else dashboard(args, color, tty)
+    except (sqlite3.Error, OSError) as exc:
+        parser.exit(1, f"watch: {exc}\n")
     except KeyboardInterrupt:
         return 0
 
 
 if __name__ == "__main__":
+    sys.modules.setdefault("watch", sys.modules[__name__])
     sys.exit(main())

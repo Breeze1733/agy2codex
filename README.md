@@ -36,27 +36,60 @@ python3 scripts/doctor.py
 
 ## 在 Antigravity 中使用
 
+一个需求对应一个 **Goal（目标）**。讨论、写代码、复核、返工都记录在同一条时间线上。Gemini 负责方案和验收，Astra 负责技术审查和实施。你可以随时指定只讨论、直接实施或加一次独立复核。
+
 ```mermaid
-flowchart LR
-    Discuss["只读讨论<br/>codex_discuss"] --> Approve["用户确认"]
-    Approve --> Implement["原会话实施<br/>codex_resume"]
-    Implement --> Review["Gemini 独立验收"]
-    Review -->|需要返工| Implement
+flowchart TD
+    A[用户提出需求] --> B[Gemini 分析需求、阅读仓库]
+    B --> C[智能路由 · 查询仓库历史经验]
+    C --> D{任务复杂度与风险}
+
+    D -->|简单且范围明确| E[Astra · medium 直接实施]
+    D -->|常规或复杂需求| F[Gemini 起草方案和验收标准]
+    F --> G[Astra · high 只读审查方案]
+    G --> H[Gemini 综合意见并定稿]
+    H --> I{方案是否已获授权}
+    I -->|待确认| J[用户确认或调整]
+    J -->|调整| F
+    J -->|确认| K[实施路由]
+    I -->|已授权| K
+
+    K --> L[Astra · high 继承讨论上下文实施]
+    E --> M[Gemini 检查实际 diff 并独立跑测试]
+    L --> M
+    M --> N{验收结果}
+    N -->|存在缺陷| O[记录驳回原因并路由返工]
+    O --> R[Astra · high 原实施会话修复]
+    R --> M
+    N -->|高风险或指定复核| P[Astra · high 新会话只读复核]
+    P --> Q{Gemini 核实复核结论}
+    Q -->|发现缺陷| O
+    Q -->|通过| S[记录最终验收并交付用户]
+    N -->|通过| S
+    S --> T[汇总用量与可复用经验]
 ```
+
+| 路径 | 适用场景 | 执行方式 |
+| --- | --- | --- |
+| 快速 | 需求明确的简单修复、小型配置调整 | Astra 用 `medium` 实施，Gemini 验收。发现缺陷后提到 `high` 返工。 |
+| 标准 | 常规功能、多文件改动 | Gemini 起草，Astra 用 `high` 只读审查。方案确认后在原会话实施，再由 Gemini 验收。 |
+| 深度 | 高风险改动、大型重构，或指定独立复核 | 可多轮讨论。实施后另开 Astra 只读会话检查实际工作目录，Gemini 核实结论并作最终判断。 |
+
+路由从本机可用目录和白名单选择 **Astra**。简单任务用 `medium`（即 mid），常规、复杂、高风险、讨论、复核和返工用 `high`。同类任务曾出现推理不足时，路由也会提高强度。不会自动选择 `xhigh` 或 `max`。若所需组合不可用，会提示检查模型目录和白名单。
 
 ### 从讨论到交付
 
-先在聊天里给 Gemini 项目路径和目标。
+先给 Gemini 项目路径和目标，也可以指定是否停下来等你确认。
 
-> 请用 agy2codex 和 Codex 只读评审这次改动。先看现有代码，告诉我风险、待确认问题和验收方法。等我确认后再动手。
+> 先用 agy2codex 讨论数据库迁移方案。看一下现有代码，列出回滚风险和验收方法，等我确认后再动手。
 
-有疑问就在同一聊天里追问。Gemini 用原 `task_id` 继续 `codex_discuss`。你确认方案后，可以这样交接。
+Gemini 调用 `codex_route` 获取只读讨论的路由，再用 `codex_discuss` 把方案交给 Astra。后续问题共用同一目标和会话。确认方案后可以这样说。
 
-> 方案确认。请把决定交回刚才的 Codex 会话，用 `workspace-write` 实施。完成后请检查实际 diff，并独立跑一遍约定的测试。
+> 方案确认。沿用刚才的会话，以 workspace_write 权限实施。验证后再开一个独立会话做只读复核，先别提交。
 
-Gemini 用原 `task_id` 调用 `codex_resume`，Codex 沿用讨论上下文和工作目录。Gemini 对照报告核对实际改动和测试，有缺陷就把具体反馈交回原任务。讨论、独立派发和续接在后台执行，结果会自动返回 Antigravity。
+Gemini 重新路由，带上原 `goal_id`、`task_id` 和 `approved=true`，用 `codex_resume` 交接实施。复核使用全新会话，查看实际实施目录。最终由 Gemini 对**实施轮**调用 `codex_review`。需要修复时返回原实施会话，复核会话保持只读。
 
-`codex-orchestrator` 让 Gemini 用英文向 Codex 提交问题、规格和反馈，并请求英文报告。Gemini 用你的语言汇报，项目中的代码、命令、路径和原文照录。
+讨论、实施和复核都在后台执行，完成后自动唤醒 Gemini，无需轮询。模型间使用英文提示和报告。Gemini 用你的语言沟通，项目中的命令、路径、标识符和引用保留原文。
 
 ### 额度耗尽后继续
 
@@ -66,7 +99,7 @@ Codex 确认额度耗尽时，Gemini 会暂停当前协作，保留任务编号�
 
 ### 独立派发与 Git 工作树
 
-方案已定且需要独立会话或工作树时，用 `codex_dispatch` 提交包含背景、范围和验收命令的完整规格。单任务默认在指定目录运行。同一仓库并行实施时，为每项任务设置 `use_worktree: true`，从 `base_ref`（默认 `HEAD`）创建独立工作树和 `codex/<task_id>` 分支。
+方案已定且需要独立会话或工作树时，用 `codex_dispatch` 提交包含背景、范围和验收命令的完整规格。单任务默认在指定目录运行。同一仓库并行实施时，为每项任务设置 `use_worktree: true`，从 `base_ref`（默认 `HEAD`）创建独立工作树和 `codex/<task_id>-r<轮次>` 分支。
 
 直接在项目目录运行时，`git.diff_stat` 从任务开始时记录的提交计算，涵盖 Codex 在任务中已提交的改动。
 
@@ -80,9 +113,9 @@ Codex 确认额度耗尽时，Gemini 会暂停当前协作，保留任务编号�
 | --- | --- |
 | `permission_mode` | 派发或实施续接可按轮选择 `full_access`（全权限）、`approve_for_me`（工作区写入，自动审查提权请求）、`workspace_write`（工作区写入）、`read_only`（只读）。讨论固定只读。 |
 | `sandbox` | 继续支持 `read-only`、`workspace-write` 和 `danger-full-access`。每轮可传 `sandbox` 或 `permission_mode` 中的一项。 |
-| `model`、`reasoning_effort` | 三个后台工具均可指定。编排技能会参考本机 Codex 模型缓存。续接分别沿用上一轮实际使用的模型和推理强度。可单独覆盖任一项。 |
-| `fast_mode` | 三个后台工具均可按轮覆盖。Antigravity App 显示 agy2codex 输入框控件时，也可在控件里切换。 |
-| `request_key` | 去除首尾空白后为 1 至 128 字符。同一提交因传输问题重试时复用原键，任务完成后可取回原结果并看到 `idempotent_replay: true`。新请求使用新键。 |
+| `model`、`reasoning_effort` | 默认采用本轮推荐的 Astra 和推理强度。用户明确指定更高档位时需要填写 `selection_origin=user_specified` 和 `override_reason`。 |
+| `fast_mode` | 控制 Codex 极速服务，可按轮覆盖或在输入框控件切换。与流程中的快速路径相互独立。 |
+| `operation_key` | 每轮路由生成或传入一个新键。执行时原样传回 `decision_id` 和该键。相同请求遇到传输中断可复用，已记录的失败轮次另取新键并传 `retry_of_round_id`。兼容旧名 `request_key`。 |
 
 > [!IMPORTANT]
 > 全权限模式以当前系统用户权限运行。Git 工作树隔离分支和工作目录，写入权限由沙箱决定。
@@ -95,25 +128,28 @@ Codex 确认额度耗尽时，Gemini 会暂停当前协作，保留任务编号�
 
 | 命令 | 用途 |
 | --- | --- |
-| `py -3 scripts/watch.py` | 查看任务列表和进度。 |
-| `py -3 scripts/watch.py --follow TASK_ID` | 跟踪指定任务的事件。 |
-| `py -3 scripts/analytics.py summary` | 汇总历史运行数据。 |
+| `py -3 scripts/watch.py` | 交互式终端监控，按目标查看会话与验收记录。 |
+| `py -3 scripts/watch.py --demo` | 使用演示数据预览终端面板。 |
+| `py -3 scripts/watch.py --follow TASK_ID` | 跟踪指定会话的事件。 |
+| `py -3 scripts/analytics.py summary` | 查看交付、返工、用量和推理强度统计。 |
+| `py -3 scripts/watch.py --legacy --once` | 查看升级前的直接任务。 |
 
-默认历史目录为 `~/.gemini/codex-castor/`。`tasks/<task_id>/` 保存规格、讨论、实施反馈、日志和报告。`telemetry.jsonl`、`telemetry.csv` 和 `report.md` 汇总运行数据和反馈。安装的钩子会记录每轮结束后的首条用户回复。
+新任务存放在 `~/.gemini/codex-castor/v2/castor.db`，提示、报告和事件文件位于 `v2/tasks/`。讨论和复核计入总耗时与 Token，单独显示次数，不计入实施返工或一次通过率。安装的钩子会把统一流程中每轮结束后的首条用户回复单独记录在本机，不自动评分或批准方案。旧版 `tasks/` 和 `telemetry.jsonl` 保留原位置，可通过 `codex_tasks` 或命令行 `--legacy` 查阅。
 
 <details>
 <summary>MCP 工具速查</summary>
 
 | 工具 | 用途 |
 | --- | --- |
-| `codex_discuss` | 用项目绝对路径 `workdir` 和 `message` 或 `message_file` 发起只读讨论，后续可传原 `task_id`。 |
-| `codex_dispatch` | 用 `workdir` 和 `spec` 或 `spec_file` 派发独立任务。 |
-| `codex_resume` | 用 `task_id` 和 `feedback` 或 `feedback_file` 从讨论转实施，或继续原实施任务。 |
-| `codex_status` | 按 `task_id` 单次查询任务，省略时列出近期任务。 |
-| `codex_cancel` | 按 `task_id` 停止运行中的任务。 |
-| `codex_feedback` | 按 `task_id` 记录评分、验收结果和备注，可用 `round` 指定轮次。 |
-| `codex_cleanup_worktree` | 按 `task_id` 清理托管 Git 工作树。 |
-| `codex_monitor` | 打开面板或获取任务和额度快照。 |
+| `codex_route` | 每轮先选择阶段、复杂度和风险，获取历史经验、推荐模型及执行凭据。 |
+| `codex_discuss` | 在 `discussion` 阶段只读讨论，或在 `audit` 阶段独立复核。 |
+| `codex_dispatch` | 派发独立实施任务，按需创建工作树。 |
+| `codex_resume` | 在原会话实施已确认的方案、续接下一阶段或修复被驳回的交付。 |
+| `codex_review` | Gemini 记录最终通过、阶段通过、驳回、阻塞或终止目标。 |
+| `codex_status`、`codex_cancel` | 按需查进度或取消执行。 |
+| `codex_monitor`、`codex_tasks` | 打开目标面板或兼容旧任务的面板。 |
+| `codex_feedback`、`codex_settings` | 用户在面板中反馈质量和匹配度、归档目标或调整设置。 |
+| `codex_cleanup_worktree` | 在确认改动安全保留后清理托管工作树。 |
 
 </details>
 
@@ -124,6 +160,8 @@ Codex 确认额度耗尽时，Gemini 会暂停当前协作，保留任务编号�
 | `CODEX_BIN` | 指定本地 Codex CLI。安装器也支持 `--codex-bin`。 |
 | `CODEX_CASTOR_STATE_DIR` | 指定历史和状态目录。自定义时，服务、钩子和终端工具使用同一路径。 |
 | `CODEX_CASTOR_LANG` | 设置 `watch.py` 和 `statusline.py` 的语言，支持 `zh`（默认）和 `en`。两个脚本也支持 `--lang`。 |
+| `AGY2CODEX_CAPTURE_REPLIES` | 在钩子环境中设为 `0`，关闭统一流程的首次回复记录。 |
+| `CODEX_CASTOR_DISABLE_AUTO_RELAUNCH` | 设为 `1` 关闭输入框控件为启用调试端口而进行的自动重启。 |
 | `CODEX_CASTOR_DISABLE_COMPOSER_UI` | 设为 `1` 可关闭 Antigravity App 输入框旁的控件。 |
 
 - **预览安装。** 给安装命令加 `--dry-run`。
@@ -135,4 +173,4 @@ macOS 和 Linux 将上述命令的 `py -3` 换成 `python3`。自动化测试命
 
 ## 许可证
 
-[MIT](LICENSE)。本项目基于 [Codex Castor](https://github.com/JAY201368/codex-castor)（MIT）适配修改，上游版权声明保留在 LICENSE 中。
+[MIT](LICENSE)

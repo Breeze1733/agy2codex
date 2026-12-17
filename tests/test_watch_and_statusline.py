@@ -24,11 +24,11 @@ from platform_fixture import run_node_fixture
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts"
-MONITOR = ROOT / "mcp" / "monitor.html"
+MONITOR = ROOT / "mcp" / "tasks.html"
 COMPOSER = ROOT / "mcp" / "composer_widget.js"
 sys.path.insert(0, str(SCRIPTS))
 
-import watch
+import watch_legacy as watch
 
 
 class TaskFixture(unittest.TestCase):
@@ -462,7 +462,7 @@ class MonitorTests(unittest.TestCase):
         script, = self.document.scripts
         for token in ("ui/initialize", "ui/notifications/initialized", "2026-01-26",
                       "ui/notifications/tool-result", "ui/notifications/host-context-changed",
-                      "ui/notifications/tool-input", "ping", "tools/call", "codex_monitor", "codex_cancel",
+                      "ui/notifications/tool-input", "ping", "tools/call", "codex_tasks", "codex_cancel",
                       "structuredContent", "availableDisplayModes", "postMessage"):
             with self.subTest(token=token):
                 self.assertIn(token, script)
@@ -565,7 +565,7 @@ let quota = null, refreshingQuota = false, disposed = false, preview = true;
 let tasks = [], count = 0, total = 0;
 let reply;
 function call(name, args) {
-  assert.equal(name, "codex_monitor");
+  assert.equal(name, "codex_tasks");
   assert.deepEqual(args, {limit: 0, refresh_quota: true});
   return new Promise(resolve => { reply = resolve; });
 }
@@ -859,7 +859,7 @@ verifyProjectDate(0, null);
     @unittest.skipUnless(shutil.which("node"), "Node.js is required for JavaScript syntax verification")
     def test_composer_widget_bilingual_copy_and_syntax(self):
         copy = COMPOSER.read_text(encoding="utf-8")
-        for token in ('WIDGET_VERSION = "1.1.3-zh"', 'localeStorageKey = "codex-castor-lang"',
+        for token in ('WIDGET_VERSION = "1.1.4-zh"', 'localeStorageKey = "codex-castor-lang"',
                       "配额不可用 — 点击刷新", "极速模式", "极速 开", "极速 关", "刷新中…",
                       "Codex 配额 ({plan})", "无法保存极速模式，请重试。", "Fast mode",
                       "codex-castor-trigger", "codex-castor-fast-switch"):

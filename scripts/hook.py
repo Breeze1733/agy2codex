@@ -335,6 +335,9 @@ def main():
     # Keep overlapping invocations from advancing the same cursor independently.
     with file_lock(state_path.with_suffix(".lock")):
         summaries = update_state(state_path, conversation_id, transcript_path, state_root, live_input)
+    from hook_v2 import wakeup_messages
+
+    summaries = (summaries or []) + wakeup_messages(state_root, conversation_id, transcript_path, live_input, user_prompt)
     if summaries:
         return {"injectSteps": [{"systemMessage": {
             "systemMessage": "", "metadata": {"user_markdown": "\n\n".join(summaries)},
