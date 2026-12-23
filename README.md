@@ -34,6 +34,18 @@ python3 scripts/doctor.py
 > [!TIP]
 > 已安装的版本可以用同一条安装命令更新。若通过 CC Switch 管理 MCP，在 `agy2codex` 条目里同步新版 `tools` 列表和本机路径。后台设置见 [MCP 配置示例](config/mcp_config.example.json)。
 
+### Windows 输入框控件
+
+从 v2.0.1 起，Windows 默认不会为了打开本机调试端口（CDP）而重启 Antigravity。只使用 MCP 工具时，按上面的步骤安装即可。要使用输入框旁的控件，可以在安装或升级时创建专用快捷方式。
+
+```powershell
+py -3 scripts/install.py --install-cdp-shortcut
+```
+
+保存工作，在 Antigravity 中按 **Ctrl+Q** 并确认退出，再从开始菜单打开 **Antigravity (agy2codex)**。运行 `py -3 scripts/doctor.py`，检查 `composer_cdp` 是否为 `PASS`。仅关闭窗口可能让程序继续在托盘运行。
+
+安装器会自动查找 Antigravity。可用 `--antigravity-exe PATH` 指定程序，或用 `--shortcut-dir PATH` 指定快捷方式目录。已有自定义启动方式时，也可以自行加上 `--remote-debugging-port=0`。详见 [Windows 安装与诊断](docs/windows-testing.md#输入栏组件)。
+
 ## 在 Antigravity 中使用
 
 一个需求对应一个 **Goal（目标）**。讨论、写代码、复核、返工都记录在同一条时间线上。Gemini 负责方案和验收，Astra 负责技术审查和实施。你可以随时指定只讨论、直接实施或加一次独立复核。
@@ -134,7 +146,9 @@ Codex 确认额度耗尽时，Gemini 会暂停当前协作，保留任务编号�
 | `py -3 scripts/analytics.py summary` | 查看交付、返工、用量和推理强度统计。 |
 | `py -3 scripts/watch.py --legacy --once` | 查看升级前的直接任务。 |
 
-新任务存放在 `~/.gemini/codex-castor/v2/castor.db`，提示、报告和事件文件位于 `v2/tasks/`。讨论和复核计入总耗时与 Token，单独显示次数，不计入实施返工或一次通过率。安装的钩子会把统一流程中每轮结束后的首条用户回复单独记录在本机，不自动评分或批准方案。旧版 `tasks/` 和 `telemetry.jsonl` 保留原位置，可通过 `codex_tasks` 或命令行 `--legacy` 查阅。
+新任务存放在 `~/.gemini/codex-castor/v2/castor.db`，提示、报告和事件文件位于 `v2/tasks/`。讨论和复核计入总耗时与 Token，单独显示次数，不计入实施返工或一次通过率。
+
+安装器只部署一个新版 `hook.py`，升级时会移除原来的 `hook_v2.py`。钩子只处理 v2 唤醒，在摘要中区分讨论、实施、复核和返工，按可用数据展示模型、耗时和 Token 用量。Astra 统一流程中每轮成功后的首条用户回复单独记录在本机，不自动评分或批准方案。旧版 `tasks/` 和 `telemetry.jsonl` 保留原位置，可通过 `codex_tasks` 或命令行 `--legacy` 查阅。
 
 <details>
 <summary>MCP 工具速查</summary>
@@ -159,9 +173,10 @@ Codex 确认额度耗尽时，Gemini 会暂停当前协作，保留任务编号�
 | --- | --- |
 | `CODEX_BIN` | 指定本地 Codex CLI。安装器也支持 `--codex-bin`。 |
 | `CODEX_CASTOR_STATE_DIR` | 指定历史和状态目录。自定义时，服务、钩子和终端工具使用同一路径。 |
-| `CODEX_CASTOR_LANG` | 设置 `watch.py` 和 `statusline.py` 的语言，支持 `zh`（默认）和 `en`。两个脚本也支持 `--lang`。 |
+| `CODEX_CASTOR_LANG` | 设置唤醒摘要、`watch.py` 和 `statusline.py` 的语言，支持 `zh`（默认）和 `en`。两个脚本也支持 `--lang`。 |
 | `AGY2CODEX_CAPTURE_REPLIES` | 在钩子环境中设为 `0`，关闭统一流程的首次回复记录。 |
-| `CODEX_CASTOR_DISABLE_AUTO_RELAUNCH` | 设为 `1` 关闭输入框控件为启用调试端口而进行的自动重启。 |
+| `CODEX_CASTOR_ENABLE_WINDOWS_AUTO_RELAUNCH` | 如需自动重启，先关闭 Antigravity 的 **Run in background**，再在 MCP 服务环境中设为 `1`。 |
+| `CODEX_CASTOR_DISABLE_AUTO_RELAUNCH` | 设为 `1` 禁止自动重启，优先于 Windows 启用选项。macOS 和 Linux 默认允许自动重启。 |
 | `CODEX_CASTOR_DISABLE_COMPOSER_UI` | 设为 `1` 可关闭 Antigravity App 输入框旁的控件。 |
 
 - **预览安装。** 给安装命令加 `--dry-run`。

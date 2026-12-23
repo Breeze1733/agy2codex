@@ -8,9 +8,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from argparse import Namespace
 from contextlib import closing
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest import mock
 
@@ -75,7 +77,7 @@ class ScriptTests(unittest.TestCase):
             self.install_dir / "watch.py": ROOT / "scripts" / "watch.py",
             self.install_dir / "watch_tui.py": ROOT / "scripts" / "watch_tui.py",
             **{self.install_dir / name: ROOT / "scripts" / name
-               for name in ("hook_v2.py", "watch_legacy.py", "statusline_legacy.py", "analytics_legacy.py")},
+               for name in ("watch_legacy.py", "statusline_legacy.py", "analytics_legacy.py")},
             self.install_dir / "hook.py": ROOT / "scripts" / "hook.py",
             self.install_dir / "report.schema.json": ROOT / "mcp" / "report.schema.json",
             self.install_dir / "discuss.schema.json": ROOT / "mcp" / "discuss.schema.json",
@@ -92,6 +94,8 @@ class ScriptTests(unittest.TestCase):
             "PATH": os.pathsep.join((str(self.codex.parent), os.environ.get("PATH") or os.defpath)),
         }
         self.env.pop("CODEX_CASTOR_MONITOR_HTML", None)
+        self.env.pop("CODEX_CASTOR_DISABLE_COMPOSER_UI", None)
+        self.env["ANTIGRAVITY_CDP_PORT_FILE"] = str(self.root / "DevToolsActivePort")
 
     def version_script(self, path, message, code=0):
         if WINDOWS:
@@ -136,7 +140,9 @@ class ScriptTests(unittest.TestCase):
     def run_installed_hook(self, python):
         target = self.install_dir / "hook.py"
         hook = shlex.quote(str(target))
-        command = (f'if exist "{target}" "{python}" -X utf8 "{target}"' if WINDOWS else
+        from castor_platform import python_shell_command
+
+        command = (python_shell_command(python, target) if WINDOWS else
                    f"[ ! -f {hook} ] || {shlex.quote(str(python))} {hook}")
         expected = {"PreInvocation": [{
             "type": "command", "command": command, "timeout": 5,
@@ -425,7 +431,9 @@ Use the `codex-orchestrator` skill and `codex-castor` MCP server for implementat
         self.assertEqual(statusline.read_bytes(), installer.with_name("statusline.py").read_bytes())
         if not WINDOWS:
             self.assertEqual(statusline.stat().st_mode & 0o777, 0o755)
-        expected = f'if exist "{statusline}" "{sys.executable}" -X utf8 "{statusline}"' if WINDOWS else shlex.quote(str(statusline))
+        from castor_platform import python_shell_command
+
+        expected = python_shell_command(sys.executable, statusline) if WINDOWS else shlex.quote(str(statusline))
         self.assertEqual(read_json(self.cli_settings)["statusLine"], {
             "type": "command", "command": expected, "enabled": True, "stack_with_default": True,
         })
@@ -528,6 +536,206 @@ Use the `codex-orchestrator` skill and `codex-castor` MCP server for implementat
         self.assertIn("--purge-state requires --uninstall", result.stderr)
         self.assertEqual(self.snapshot(), original)
 
+    def test_cdp_shortcut_flag_validation(self):
+        for flags, message in (
+            (("--install-cdp-shortcut", "--uninstall"), "cannot be used with --uninstall"),
+            (("--antigravity-exe", "dummy.exe"), "--antigravity-exe requires --install-cdp-shortcut"),
+            (("--shortcut-dir", "shortcuts"), "--shortcut-dir requires --install-cdp-shortcut"),
+        ):
+            with self.subTest(flags=flags):
+                result = self.run_script(INSTALL, *flags, expected=2)
+                self.assertIn(message, result.stderr)
+        if not WINDOWS:
+            result = self.run_script(INSTALL, "--install-cdp-shortcut", expected=1)
+            self.assertIn("only supported on Windows", result.stderr)
+        self.assertFalse(self.gemini.exists())
+
+    def test_find_antigravity_executable(self):
+        installer = load_module(INSTALL)
+        local = self.root / "Local"
+        programs = self.root / "Program Files"
+        user_exe = local / "Programs" / "Antigravity" / "Antigravity.exe"
+        system_exe = programs / "Antigravity" / "Antigravity.exe"
+        for path in (user_exe, system_exe):
+            path.parent.mkdir(parents=True)
+            path.touch()
+        with mock.patch.dict(os.environ, {"HOME": str(self.home), "USERPROFILE": str(self.home),
+                                          "LOCALAPPDATA": str(local), "ProgramFiles": str(programs),
+                                          "ProgramFiles(x86)": str(self.root / "x86")}, clear=True):
+            self.assertEqual(installer.find_antigravity_exe(), user_exe)
+            self.assertEqual(installer.find_antigravity_exe(system_exe), system_exe)
+            user_exe.unlink()
+            self.assertEqual(installer.find_antigravity_exe(), system_exe)
+            fallback = self.root / "Other '安装" / "Antigravity.exe"
+            fallback.parent.mkdir()
+            fallback.touch()
+            system_exe.unlink()
+            shortcuts = [self.root / name / "入口" / "Antigravity.lnk"
+                         for name in ("broken", "missing", "other", "valid")]
+            for shortcut in shortcuts:
+                shortcut.parent.mkdir(parents=True)
+                shortcut.touch()
+            with mock.patch.object(installer.windows_process, "shortcut_search_dirs",
+                                   return_value=[shortcut.parent.parent for shortcut in shortcuts]) as search, \
+                 mock.patch.object(installer.windows_process, "read_shortcut", side_effect=[
+                     OSError("invalid shortcut"),
+                     {"target_path": str(self.root / "missing" / "Antigravity.exe")},
+                     {"target_path": str(self.codex)},
+                     {"target_path": str(fallback)},
+                 ]) as read:
+                self.assertIsNone(installer.find_antigravity_exe(probe_shortcuts=False))
+                search.assert_not_called()
+                read.assert_not_called()
+                self.assertEqual(installer.find_antigravity_exe(), fallback)
+                search.assert_called_once_with()
+                self.assertEqual(read.call_args_list, [mock.call(shortcut) for shortcut in shortcuts])
+            with mock.patch.object(installer.windows_process, "shortcut_search_dirs", return_value=[]):
+                with self.assertRaisesRegex(ValueError, "--antigravity-exe"):
+                    installer.find_antigravity_exe()
+        for invalid in (self.root, self.root / "missing.exe", __file__):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "existing Antigravity .exe"):
+                installer.find_antigravity_exe(invalid)
+
+    def test_cdp_shortcut_install_dry_run_move_and_uninstall(self):
+        installer = load_module(INSTALL)
+        exe = self.root / "An app '安装 %!"
+        exe.mkdir()
+        exe = exe / "Antigravity.EXE"
+        exe.touch()
+        first = self.root / "first shortcuts"
+        second = self.root / "second shortcuts"
+        name = installer.WINDOWS_CDP_SHORTCUT_NAME
+        metadata = self.install_dir / "windows-shortcut.json"
+
+        def create(path, target):
+            self.assertEqual(target, exe)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+
+        def invoke(*flags):
+            with mock.patch.object(sys, "argv", [
+                str(INSTALL), "--gemini-dir", str(self.gemini), "--codex-bin", str(self.codex), *map(str, flags),
+            ]), mock.patch("sys.stdout"):
+                self.assertEqual(installer.main(), 0)
+
+        with mock.patch.object(installer, "WINDOWS", True), mock.patch.dict(os.environ, self.env, clear=True), \
+             mock.patch.object(installer, "create_windows_cdp_shortcut", side_effect=create) as creator, \
+             mock.patch.object(installer.windows_process, "shortcut_search_dirs") as search:
+            flags = ("--install-cdp-shortcut", "--antigravity-exe", exe, "--shortcut-dir")
+            invoke(*flags, first, "--dry-run")
+            creator.assert_not_called()
+            search.assert_not_called()
+            self.assertFalse(self.gemini.exists())
+            self.assertFalse(first.exists())
+            invoke(*flags, first)
+            creator.assert_called_once_with(first / name, exe)
+            self.assertEqual(read_json(metadata), {
+                "shortcut_path": str(first / name), "target_path": str(exe),
+                "arguments": "--remote-debugging-port=0",
+            })
+            unrelated = first / "Antigravity.lnk"
+            unrelated.touch()
+            snapshot = self.snapshot()
+            invoke(*flags, second, "--dry-run")
+            self.assertEqual(self.snapshot(), snapshot)
+            self.assertTrue((first / name).is_file())
+            self.assertFalse(second.exists())
+            invoke(*flags, second)
+            self.assertFalse((first / name).exists())
+            self.assertTrue(unrelated.is_file())
+            self.assertEqual(read_json(metadata)["shortcut_path"], str(second / name))
+            invoke("--uninstall", "--dry-run")
+            self.assertTrue((second / name).is_file())
+            self.assertTrue(metadata.is_file())
+            invoke("--uninstall")
+            self.assertFalse((second / name).exists())
+            self.assertFalse(metadata.exists())
+            self.assertTrue(unrelated.is_file())
+            # A same-named shortcut elsewhere is left alone without a recorded path.
+            (first / name).touch()
+            with mock.patch.object(installer, "windows_start_menu", return_value=first):
+                invoke("--uninstall")
+            self.assertTrue((first / name).is_file())
+
+    def test_cdp_shortcut_uses_native_unicode_paths(self):
+        installer = load_module(INSTALL)
+        target = self.root / "App %CASTOR_TEST_MARKER%! '安装" / "Antigravity.exe"
+        shortcut = self.root / "Start Menu %! '入口" / installer.WINDOWS_CDP_SHORTCUT_NAME
+        with mock.patch.object(installer.windows_process, "create_shortcut") as create:
+            installer.create_windows_cdp_shortcut(shortcut, target)
+        self.assertTrue(shortcut.parent.is_dir())
+        create.assert_called_once_with(
+            shortcut, target, arguments="--remote-debugging-port=0",
+            working_directory=target.parent, icon_path=target, icon_index=0,
+            description=installer.WINDOWS_CDP_SHORTCUT_DESCRIPTION,
+        )
+        error = OSError("Save failed with HRESULT 0x80070005")
+        with mock.patch.object(installer.windows_process, "create_shortcut", side_effect=error), \
+             self.assertRaisesRegex(ValueError, "Could not create Windows CDP shortcut") as raised:
+            installer.create_windows_cdp_shortcut(shortcut, target)
+        self.assertIs(raised.exception.__cause__, error)
+        self.assertIn(str(shortcut), str(raised.exception))
+
+    def test_uninstall_ignores_invalid_shortcut_metadata(self):
+        installer = load_module(INSTALL)
+        name = installer.WINDOWS_CDP_SHORTCUT_NAME
+        unrelated = self.root / "Antigravity.lnk"
+        unrelated.touch()
+        directory = self.root / name
+        directory.mkdir()
+        paths = [unrelated, directory]
+        if not WINDOWS:
+            link = self.root / "link" / name
+            link.parent.mkdir()
+            link.symlink_to(unrelated)
+            paths.append(link)
+        for path in paths:
+            with self.subTest(path=path):
+                self.install_dir.mkdir(parents=True, exist_ok=True)
+                (self.install_dir / "windows-shortcut.json").write_text(
+                    json.dumps({"shortcut_path": str(path)}), encoding="utf-8")
+                self.assertIsNone(installer.recorded_windows_shortcut(self.install_dir))
+                self.run_script(INSTALL, "--uninstall")
+                self.assertTrue(path.exists())
+
+    @unittest.skipUnless(WINDOWS, "requires Windows ShellLink COM")
+    def test_native_windows_cdp_shortcut(self):
+        installer = load_module(INSTALL)
+        target = self.root / "App %CASTOR_TEST_MARKER%! '安装" / "Antigravity.exe"
+        target.parent.mkdir()
+        shutil.copyfile(sys.executable, target)
+        shortcuts = self.root / "Start Menu %! '入口"
+        shortcut = shortcuts / installer.WINDOWS_CDP_SHORTCUT_NAME
+        self.env.pop("CASTOR_TEST_MARKER", None)
+        self.run_script(INSTALL, "--install-cdp-shortcut", "--antigravity-exe", target,
+                        "--shortcut-dir", shortcuts)
+        self.assertTrue(shortcut.is_file())
+        discovery_link = shortcuts / "Antigravity.lnk"
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            properties = installer.windows_process.read_shortcut(shortcut)
+            self.assertEqual(properties, {
+                "target_path": str(target),
+                "arguments": "--remote-debugging-port=0",
+                "working_directory": str(target.parent),
+                "icon_path": str(target),
+                "icon_index": 0,
+                "description": installer.WINDOWS_CDP_SHORTCUT_DESCRIPTION,
+            })
+            installer.windows_process.create_shortcut(discovery_link, target)
+            with mock.patch.dict(os.environ, {
+                variable: str(self.root / "nonexistent")
+                for variable in ("LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)")
+            }), mock.patch.object(installer.windows_process, "shortcut_search_dirs",
+                                  return_value=[shortcuts]):
+                self.assertEqual(installer.find_antigravity_exe(), target)
+        checks = self.doctor()
+        self.assertEqual(checks["composer_cdp"]["status"], "INFO")
+        self.assertIn(str(shortcut), checks["composer_cdp"]["message"])
+        self.run_script(INSTALL, "--uninstall")
+        self.assertFalse(shortcut.exists())
+        self.assertTrue(discovery_link.is_file())
+        self.assertTrue(target.is_file())
+
     def test_invalid_json_or_mcp_servers_aborts_install_and_uninstall(self):
         self.run_script(INSTALL)
         for invalid in (b"{broken", b'{"mcpServers": null}', b'{"other": NaN}', b"[]"):
@@ -586,21 +794,119 @@ Use the `codex-orchestrator` skill and `codex-castor` MCP server for implementat
         checks = self.doctor("--codex-bin", self.codex)
         self.assertEqual(set(checks), {
             "python_version", "git_cli", "codex_cli", "installed_files", "mcp_config",
-            "hooks_config", "gemini_rules", "mcp_stdio_handshake", "cli_statusline",
+            "hooks_config", "gemini_rules", "mcp_stdio_handshake", "cli_statusline", "composer_cdp",
         })
         self.assertEqual(checks.pop("cli_statusline")["status"], "INFO")
+        self.assertEqual(checks.pop("composer_cdp")["status"], "INFO")
         self.assertTrue(all(item["status"] == "PASS" for item in checks.values()), checks)
         self.assertFalse(self.state.exists())
         self.assertFalse(Path(self.env["CODEX_CASTOR_STATE_DIR"]).exists())
 
-    def test_upgrade_retires_old_conversation_resolver(self):
-        self.install_dir.mkdir(parents=True)
-        obsolete = self.install_dir / "agy_conversations.py"
-        obsolete.write_text("# previous install", encoding="utf-8")
-        self.run_script(INSTALL, "--dry-run")
-        self.assertTrue(obsolete.exists())
+    def test_doctor_composer_cdp_connected(self):
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                if self.path != "/json/list":
+                    self.send_error(404)
+                    return
+                data = json.dumps([{
+                    "type": "page", "title": "Antigravity", "url": "http://127.0.0.1:8000/c/test",
+                    "webSocketDebuggerUrl": "ws://127.0.0.1:8000/devtools/page/test",
+                }, {"type": "worker"}]).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, *args):
+                pass
+
         self.run_script(INSTALL)
-        self.assertFalse(obsolete.exists())
+        with HTTPServer(("127.0.0.1", 0), Handler) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                port = server.server_port
+                port_file = self.root / "自定义端口"
+                port_file.write_text(f"{port}\n", encoding="utf-8")
+                config = read_json(self.config)
+                config["mcpServers"]["agy2codex"]["env"]["ANTIGRAVITY_CDP_PORT_FILE"] = str(port_file)
+                self.config.write_text(json.dumps(config), encoding="utf-8")
+                item = self.doctor()["composer_cdp"]
+                self.assertEqual(item["status"], "PASS")
+                self.assertIn(f"127.0.0.1:{port} (1 page(s))", item["message"])
+            finally:
+                server.shutdown()
+                thread.join()
+
+    def test_doctor_composer_cdp_disabled(self):
+        self.run_script(INSTALL)
+        env = {**self.env, "CODEX_CASTOR_DISABLE_COMPOSER_UI": "1"}
+        self.assertIn("Disabled by CODEX_CASTOR_DISABLE_COMPOSER_UI=1", self.doctor(env=env)["composer_cdp"]["message"])
+        config = read_json(self.config)
+        config["mcpServers"]["agy2codex"]["env"]["CODEX_CASTOR_DISABLE_COMPOSER_UI"] = "1"
+        self.config.write_text(json.dumps(config), encoding="utf-8")
+        item = self.doctor(env=self.env)["composer_cdp"]
+        self.assertEqual(item["status"], "INFO")
+        self.assertIn("Disabled by CODEX_CASTOR_DISABLE_COMPOSER_UI=1", item["message"])
+
+    def test_reinstall_keeps_mcp_environment_and_doctor_reads_its_state(self):
+        self.run_script(INSTALL)
+        state = self.root / "自定义状态"
+        state.mkdir()
+        (state / "cdp-relaunch.json").write_text('{"status":"host_unverified"}', encoding="utf-8")
+        config = read_json(self.config)
+        entry = config["mcpServers"]["agy2codex"]
+        entry["env"].update(CODEX_CASTOR_ENABLE_WINDOWS_AUTO_RELAUNCH="1",
+                            CODEX_CASTOR_STATE_DIR=str(state), CODEX_CASTOR_LANG="en")
+        self.config.write_text(json.dumps(config), encoding="utf-8")
+        self.run_script(INSTALL)
+        self.assertEqual(read_json(self.config), config)
+        self.assertIn("host_unverified", self.doctor()["composer_cdp"]["message"])
+
+    def test_doctor_composer_cdp_failed_relaunch(self):
+        self.run_script(INSTALL)
+        state = Path(self.env["CODEX_CASTOR_STATE_DIR"])
+        state.mkdir()
+        (state / "cdp-relaunch.json").write_text('{"status": "exit_timeout"}', encoding="utf-8")
+        item = self.doctor()["composer_cdp"]
+        self.assertEqual(item["status"], "WARN")
+        self.assertIn("Last relaunch status: exit_timeout.", item["message"])
+        self.state.mkdir()
+        (self.state / "cdp-relaunch.json").write_text('{"status": "helper_failed"}', encoding="utf-8")
+        env = {**self.env, "CODEX_CASTOR_STATE_DIR": ""}
+        self.assertIn("Last relaunch status: helper_failed.", self.doctor(env=env)["composer_cdp"]["message"])
+
+    def test_doctor_composer_cdp_windows_guidance(self):
+        doctor = load_module(DOCTOR)
+        with mock.patch.object(doctor, "WINDOWS", True), mock.patch.dict(os.environ, self.env, clear=True):
+            item = doctor.check_composer_cdp({}, self.install_dir, self.state)
+            self.assertEqual(item["status"], "INFO")
+            for guidance in ("disabled by default", "--install-cdp-shortcut", "--remote-debugging-port=0",
+                             "Run in background", "CODEX_CASTOR_ENABLE_WINDOWS_AUTO_RELAUNCH=1"):
+                self.assertIn(guidance, item["message"])
+            shortcut = self.root / "Antigravity (agy2codex).lnk"
+            shortcut.touch()
+            self.install_dir.mkdir(parents=True)
+            (self.install_dir / "windows-shortcut.json").write_text(
+                json.dumps({"shortcut_path": str(shortcut)}), encoding="utf-8")
+            item = doctor.check_composer_cdp({}, self.install_dir, self.state)
+            self.assertEqual(item["status"], "INFO")
+            self.assertIn("Ctrl+Q", item["message"])
+            self.assertIn(str(shortcut), item["message"])
+            shortcut.unlink()
+            self.assertIn("--install-cdp-shortcut", doctor.check_composer_cdp({}, self.install_dir, self.state)["message"])
+
+    def test_upgrade_retires_old_modules_and_keeps_one_hook(self):
+        self.install_dir.mkdir(parents=True)
+        obsolete = [self.install_dir / name for name in ("agy_conversations.py", "hook_v2.py")]
+        for path in obsolete:
+            path.write_text("# previous install", encoding="utf-8")
+        self.run_script(INSTALL, "--dry-run")
+        self.assertTrue(all(path.exists() for path in obsolete))
+        self.run_script(INSTALL)
+        self.assertFalse(any(path.exists() for path in obsolete))
+        self.assertEqual(list(self.install_dir.glob("hook*.py")), [self.install_dir / "hook.py"])
         self.assertEqual(self.doctor()["installed_files"]["status"], "PASS")
 
     def test_doctor_requires_composer_and_v2_runtime_files(self):

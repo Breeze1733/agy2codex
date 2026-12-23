@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Display Codex wakeup telemetry and capture first replies in Antigravity."""
+"""Show agy2codex Goal wakeups and capture first replies in Antigravity."""
 
 import hashlib
 import json
@@ -7,22 +7,91 @@ import os
 import re
 import stat
 import sys
+from contextlib import closing
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-MODULE_DIR = HERE if (HERE / "telemetry.py").is_file() else HERE.parent / "mcp"
+MODULE_DIR = HERE if (HERE / "v2_store.py").is_file() else HERE.parent / "mcp"
 if str(MODULE_DIR) not in sys.path:
     sys.path.insert(0, str(MODULE_DIR))
 
-CODEX_TOOLS = ("codex_dispatch", "codex_discuss", "codex_resume")
+try:
+    import v2_projection
+    import v2_store
+    from castor_platform import configure_stdio, file_lock, resolve_locale, status_text
+    from telemetry import atomic_output, default_state_root, read_meta
+except ImportError:
+    # A partially installed hook must not block unrelated conversations.
+    if __name__ != "__main__":
+        raise
+    print("{}")
+    sys.exit(0)
+
+
+CODEX_TOOLS = ("codex_dispatch", "codex_resume", "codex_discuss")
 LAUNCH = re.compile(r"Tool is running as a background task with task id:\s*(\S+)")
 WAKEUP = re.compile(r'Task id "([^"]+)"\s*$')
 SENDER = re.compile(r"(?:^|\s)sender=(\S+)")
-RESULT_FIELDS = {"task_id", "round", "status"}
-RESULT_KEY = re.compile(r'"(task_id|round|status|artifacts|workdir|duration_seconds)"\s*:')
-RESULT_TASK = re.compile(r'"task_id"\s*:\s*"([^"]+)"')
-RESULT_ROUND = re.compile(r'"round"\s*:\s*(\d+)(?=\s*(?:[,}]|$))')
+RESULT_FIELDS = {"schema_version", "round_id", "task_id", "task_seq", "status"}
+RESULT_SIGNATURE = ("artifacts", "workdir", "duration_seconds")
+RESULT_KEY = re.compile(r'"(schema_version|task_id|round_id|task_seq|status|artifacts|workdir|duration_seconds)"\s*:\s*')
 DECODER = json.JSONDecoder()
+
+
+def is_safe_task_id(value) -> bool:
+    return (isinstance(value, str) and bool(value) and "\0" not in value
+            and value not in (".", "..") and Path(value).name == value)
+
+
+def result_round(content, require_signature=False):
+    start = content.find("{")
+    if start == -1:
+        return None
+    body = content[start:]
+    try:
+        result, _ = DECODER.raw_decode(body)
+    except json.JSONDecodeError:
+        # Antigravity may truncate a long result after its identifying fields.
+        result = {}
+        for match in RESULT_KEY.finditer(body):
+            key = match[1]
+            if key in result:
+                continue
+            try:
+                result[key], _ = DECODER.raw_decode(body, match.end())
+            except (ValueError, RecursionError):
+                break
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(result, dict) or not RESULT_FIELDS.issubset(result) or result["schema_version"] != 2:
+        return None
+    if require_signature and not any(key in result for key in RESULT_SIGNATURE):
+        return None
+    task, seq, rid = result["task_id"], result["task_seq"], result["round_id"]
+    if is_safe_task_id(task) and is_safe_task_id(rid) and type(seq) is int and seq > 0:
+        return task, seq, rid
+    return None
+
+
+def completed_round(kind, content, state):
+    if kind == "GENERIC":
+        launch = LAUNCH.search(content)
+        if launch:
+            description = content.partition("Task Description:")[2]
+            if any(tool in description for tool in CODEX_TOOLS):
+                task = launch[1]
+                state["bg_tasks"] = [item for item in state["bg_tasks"] if item != task][-49:] + [task]
+    elif kind == "SYSTEM_MESSAGE":
+        header, marker, body = content.partition("finished with result:")
+        if marker:
+            match = WAKEUP.search(header) or SENDER.search(header)
+            if match:
+                task = match[1]
+                if task in state["bg_tasks"]:
+                    state["bg_tasks"].remove(task)
+                    return result_round(body)
+                return result_round(body, require_signature=True)
+    return None
 
 
 def safe_conversation_id(conversation_id):
@@ -38,283 +107,207 @@ def user_prompt(content):
     return content.strip()
 
 
-def is_codex_call(call):
-    if not isinstance(call, dict):
-        return False
-    name = call.get("name")
-    args = call.get("args")
-    return isinstance(name, str) and (
-        name.endswith(CODEX_TOOLS)
-        or (name == "call_mcp_tool" and isinstance(args, dict) and args.get("ToolName") in CODEX_TOOLS)
-    )
-
-
-def result_round(content, signature=()):
-    start = content.find("{")
-    if start == -1:
+def _format_duration(seconds, zh):
+    if seconds is None:
         return None
-    body = content[start:]
-    try:
-        result, _ = DECODER.raw_decode(body)
-        keys = result.keys()
-        task_id, number = result.get("task_id"), result.get("round")
-    except json.JSONDecodeError:
-        # Antigravity may truncate the serialized result after its leading fields.
-        keys = set(RESULT_KEY.findall(body)) if signature else ()
-        task = RESULT_TASK.search(body)
-        number_match = RESULT_ROUND.search(body)
-        if not task or not number_match:
-            return None
-        task_id, number = task[1], int(number_match[1])
-    if signature and (not RESULT_FIELDS.issubset(keys) or not any(key in keys for key in signature)):
+    if seconds < 60:
+        rounded = round(seconds, 1)
+        if rounded >= 60:
+            return "1 分" if zh else "1m"
+        return f"{rounded:g}" + (" 秒" if zh else "s")
+    total = round(seconds)
+    hours, rem = divmod(total, 3600)
+    minutes, secs = divmod(rem, 60)
+    units = (" 小时", " 分", " 秒") if zh else ("h", "m", "s")
+    return " ".join(f"{n}{unit}" for n, unit in zip((hours, minutes, secs), units) if n)
+
+
+def _format_tokens(tokens):
+    if tokens is None:
         return None
-    if (
-        isinstance(task_id, str) and task_id and "\0" not in task_id
-        and Path(task_id).name == task_id and task_id not in (".", "..")
-        and type(number) is int and number >= 1
-    ):
-        return task_id, number
-    return None
+    if tokens >= 999_950:
+        text = f"{tokens / 1_000_000:.2f}".rstrip("0").rstrip(".")
+        return f"{text}M tokens"
+    if tokens >= 10_000:
+        text = f"{tokens / 1_000:.1f}".rstrip("0").rstrip(".")
+        return f"{text}K tokens"
+    return f"{tokens:,} tokens"
 
 
-def completed_round(kind, content, state):
-    if kind == "GENERIC":
-        launch = LAUNCH.search(content)
-        if launch:
-            description = content.partition("Task Description:")[2]
-            if any(tool in description for tool in CODEX_TOOLS):
-                task = launch[1]
-                state["bg_tasks"] = [item for item in state["bg_tasks"] if item != task][-49:] + [task]
-        elif state["expect_sync_result"]:
-            return result_round(content, ("artifacts",))
-    elif kind == "SYSTEM_MESSAGE":
-        header, marker, body = content.partition("finished with result:")
-        if marker:
-            match = WAKEUP.search(header) or SENDER.search(header)
-            if match:
-                task = match[1]
-                if task in state["bg_tasks"]:
-                    state["bg_tasks"].remove(task)
-                    return result_round(body)
-                return result_round(body, ("artifacts", "workdir", "duration_seconds"))
-    return None
+def _format_subject(row, goal, zh):
+    title = " ".join((row.get("title") or goal.get("title") or "").split())
+    if not title or title == row["task_id"]:
+        return f'`{row["task_id"]}`'
+    if len(title) > 80:
+        title = title[:79].rstrip() + "…"
+    # Task titles are plain text inside the injected Markdown.
+    title = re.sub(r"([\\*_~\x60\[\]<>])", r"\\\1", title)
+    return f"「{title}」" if zh else f'"{title}"'
 
 
-def can_capture(state_root, state, task, number):
-    from telemetry import read_meta
+def format_wakeup_summary(row, goal):
+    zh = resolve_locale() == "zh"
+    subject = _format_subject(row, goal, zh)
+    status, seq = row["exec_status"], row["goal_seq"]
+    phase = row.get("phase", "implementation")
+    if phase == "implementation":
+        phase = row["intent"]
+    label = {
+        "discussion": ("只读讨论", "read-only discussion"),
+        "audit": ("独立复核", "independent review"),
+        "new_goal": ("实施", "implementation"),
+        "continue": ("继续实施", "follow-up"),
+        "repair": ("返工", "repair"),
+    }.get(phase, (phase, phase))
+    reworks = goal["quality_rework_count"]
+    model, effort = row.get("effective_model"), row.get("effective_effort")
+    duration = _format_duration(row.get("duration_seconds"), zh)
+    usage = _format_tokens((row.get("usage") or {}).get("total_tokens"))
 
-    if number in state["recorded"].get(task, []):
-        return False
-    try:
-        meta = read_meta(state_root / "tasks" / task / "meta.json")
-        if not meta or (meta.get("status") in ("starting", "running") and number == int(meta.get("round", 1))):
-            return False
-    except (OSError, TypeError, ValueError):
-        return False
-    feedback = meta.get("feedback")
-    for items, field in (
-        (feedback.get("user_first_prompts") if isinstance(feedback, dict) else None, "prompt"),
-        (meta.get("rounds"), "user_first_prompt"),
-    ):
-        if isinstance(items, list) and any(
-            isinstance(item, dict) and item.get("round") == number and item.get(field) for item in items
-        ):
-            return False
-    return True
+    if zh:
+        attempt = f"第 {seq} 轮" if seq > 1 else ""
+        parts = [f"> **agy2codex** {subject}的{attempt}{label[0]}{status_text(status, 'zh')}"]
+        if reworks:
+            parts.append(f"累计返工 {reworks} 次")
+        if model:
+            parts.append(f"使用 {model}" + (f"（{effort}）" if effort else ""))
+        elif effort:
+            parts.append(f"推理强度为 {effort}")
+        if duration:
+            parts.append(f"耗时 {duration}")
+        if usage:
+            parts.append(f"消耗 {usage}")
+        return "，".join(parts) + "。"
 
-
-def record_reply(state_root, state, task, prompt):
-    from telemetry import record_feedback
-
-    number = state["pending"].pop(task)["round"]
-    try:
-        if can_capture(state_root, state, task, number):
-            record_feedback(state_root, task, {"round": number, "user_first_prompt": prompt})
-    except (ValueError, OSError):
-        # A failed write for one task must allow the other pending rounds to be processed.
-        pass
-    recorded = state["recorded"].setdefault(task, [])
-    if number not in recorded:
-        recorded.append(number)
-
-
-def format_wakeup_summary(task, number, meta):
-    from castor_platform import resolve_locale, status_text
-    from telemetry import normalize_usage
-
-    round_entry = next(
-        (item for item in meta.get("rounds") or [] if isinstance(item, dict) and item.get("round") == number),
-        {},
-    )
-    status = round_entry.get("status") or meta.get("status") or "unknown"
-    model = round_entry.get("model") or meta.get("effective_model") or meta.get("model") or "unknown"
-    effort = (
-        round_entry.get("reasoning_effort") or meta.get("effective_reasoning_effort")
-        or meta.get("reasoning_effort") or "unknown"
-    )
-    duration = round_entry.get("duration_seconds")
-    usage = normalize_usage(round_entry.get("usage"))
-    if number == int(meta.get("round", 1)):
-        if duration is None:
-            duration = meta.get("duration_seconds")
-        if usage is None:
-            usage = normalize_usage(meta.get("usage"))
-    total_duration = meta.get("total_duration_seconds")
-    total_usage = normalize_usage(meta.get("total_usage"))
-
-    lang = resolve_locale()
-    chinese = lang == "zh"
-    round_label = f"第 {number} 轮" if chinese else f"Round {number}"
-    discussions = sum(r.get("kind") == "discuss" and r.get("round", 0) <= number
-                      for r in meta.get("rounds") or [] if isinstance(r, dict))
-    reworks = number - discussions - 1
-    if round_entry.get("kind") == "discuss":
-        round_label += " · 讨论" if chinese else " (discuss)"
-    elif reworks > 0:
-        round_label += (f"（返工 {reworks} 次）" if chinese else
-                        f" ({reworks} {'rework' if reworks == 1 else 'reworks'})")
-
-    if type(duration) in (int, float):
-        duration_label = f"{duration:.2f}s"
-        if number > 1 and type(total_duration) in (int, float):
-            duration_label += f"（累计 {total_duration:.2f}s）" if chinese else f" (total {total_duration:.2f}s)"
-    elif type(total_duration) in (int, float):
-        duration_label = f"累计 {total_duration:.2f}s" if chinese else f"total {total_duration:.2f}s"
-    else:
-        duration_label = "耗时 —" if chinese else "duration —"
-
-    if usage is not None:
-        tokens_label = f"{usage['total_tokens']:,} tokens"
-        if number > 1 and total_usage is not None:
-            total = total_usage["total_tokens"]
-            tokens_label += f"（累计 {total:,}）" if chinese else f" (total {total:,})"
-    elif total_usage is not None:
-        total = total_usage["total_tokens"]
-        tokens_label = f"累计 {total:,} tokens" if chinese else f"total {total:,} tokens"
-    else:
-        tokens_label = "tokens —"
-
-    heading = "agy2codex 钩子 · 自动" if chinese else "agy2codex Hook · auto"
-    return (
-        f"> **[{heading}]** `{task}` ({status_text(status, lang)}) | `{model}` (`{effort}`) | "
-        f"{round_label} | {duration_label} | {tokens_label}"
-    )
+    verb = {"completed": "finished", "failed": "failed during", "cancelled": "cancelled",
+            "interrupted": "was interrupted during"}.get(status, f"ended ({status}) during")
+    parts = [f"> **agy2codex** {verb} the {label[1]} for {subject}"]
+    details = [f"attempt {seq}"] if seq > 1 else []
+    if reworks:
+        details.append(f"{reworks} {'rework' if reworks == 1 else 'reworks'}")
+    if details:
+        parts.append(f"({', '.join(details)})")
+    if model:
+        parts.append(f"with {model}" + (f" ({effort})" if effort else ""))
+    elif effort:
+        parts.append(f"at {effort} effort")
+    if duration:
+        parts.append(("in " if status == "completed" else "after ") + duration)
+    if usage:
+        parts.append(f"using {usage}")
+    return " ".join(parts) + "."
 
 
-def scan(stream, state_root, state, live_input):
-    from telemetry import read_meta
+def input_digest(value):
+    return hashlib.sha256(value.encode("utf-8", "surrogatepass")).hexdigest() if value else None
 
-    baseline = live_input
-    newly_completed = {}
-    last_user_line = state["line_number"]
+
+def scan(stream, state, live_input):
     stream.seek(state["transcript_offset"])
+    wakeups, replies = [], []
+    waiting = state["awaiting_reply"]
+    baseline = input_digest(live_input)
     for line in stream:
         if not line.endswith(b"\n"):
             break
         state["transcript_offset"] += len(line)
-        state["line_number"] += 1
         try:
             step = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if not isinstance(step, dict):
             continue
-        kind, content = step.get("type"), step.get("content")
-        content = content if isinstance(content, str) else ""
-        if kind == "PLANNER_RESPONSE":
-            calls = step.get("tool_calls")
-            state["expect_sync_result"] = isinstance(calls, list) and any(is_codex_call(call) for call in calls)
-        elif kind == "USER_INPUT" and step.get("source") != "SYSTEM":
-            state["expect_sync_result"] = False
-            last_user_line = state["line_number"]
-            prompt = user_prompt(content)
+        kind = step.get("type")
+        if kind == "USER_INPUT" and step.get("source") != "SYSTEM":
+            prompt = user_prompt(step.get("content")) if isinstance(step.get("content"), str) else ""
             if prompt:
-                baseline = prompt
-                for task, entry in list(state["pending"].items()):
-                    if entry["seen_line"] < state["line_number"]:
-                        record_reply(state_root, state, task, prompt)
-        else:
-            completed = completed_round(kind, content, state)
-            if not completed:
-                continue
-            task, number = completed
-            if kind == "SYSTEM_MESSAGE":
-                newly_completed.setdefault(completed, state["line_number"])
-            previous = state["pending"].get(task)
-            if previous and previous["round"] >= number:
-                continue
-            if can_capture(state_root, state, task, number):
-                state["pending"][task] = {"round": number, "seen_line": state["line_number"], "baseline_user_input": baseline}
-
+                replies.extend((identity, prompt) for identity in waiting.values())
+                waiting.clear()
+                baseline = input_digest(prompt)
+            wakeups.clear()
+        elif kind in ("SYSTEM_MESSAGE", "GENERIC") and isinstance(step.get("content"), str):
+            if completed := completed_round(kind, step["content"], state):
+                wakeups.append(completed)
+                task, seq, rid = completed
+                if seq not in state["announced"].get(task, []):
+                    waiting[rid] = [task, seq, rid, baseline]
     if live_input:
-        for task, entry in list(state["pending"].items()):
-            prior_input = entry.get("baseline_user_input")
-            if prior_input is not None and live_input != prior_input:
-                record_reply(state_root, state, task, live_input)
+        for rid, identity in list(waiting.items()):
+            if identity[-1] and identity[-1] != input_digest(live_input):
+                replies.append((identity, live_input))
+                del waiting[rid]
+    return wakeups, replies
 
+
+def capture_replies(conn, state, replies):
+    # Keep original text local to this round. Never turn a reply into a rating or a route example.
+    waiting = state["awaiting_reply"]
+    if os.environ.get("AGY2CODEX_CAPTURE_REPLIES") == "0":
+        waiting.clear()
+        return
+    for identity, text in replies + [(entry, None) for entry in list(waiting.values())]:
+        task, seq, rid, _ = identity
+        row = conn.execute("""SELECT d.payload_json FROM rounds r JOIN decisions d USING(decision_id)
+                              WHERE r.task_id=? AND r.task_seq=? AND r.round_id=? AND r.exec_status='completed'""",
+                           (task, seq, rid)).fetchone()
+        if not row or not json.loads(row["payload_json"]).get("astra_only"):
+            waiting.pop(rid, None)
+        elif text:
+            conn.execute("INSERT OR IGNORE INTO user_replies(round_id,reply,recorded_at) VALUES (?,?,?)",
+                         (rid, text, v2_store.utc_now()))
+
+
+def wakeup_summaries(conn, state, wakeups):
     summaries = []
-    for (task, number), seen_line in newly_completed.items():
-        if seen_line < last_user_line or number in state["announced"].get(task, []):
+    for task, seq, rid in wakeups:
+        row = conn.execute("SELECT goal_id,exec_status FROM rounds WHERE task_id=? AND task_seq=? AND round_id=?",
+                           (task, seq, rid)).fetchone()
+        if not row or row["exec_status"] in v2_store.ACTIVE_EXEC_STATUSES:
             continue
-        try:
-            meta = read_meta(state_root / "tasks" / task / "meta.json")
-            if not meta or (meta.get("status") in ("starting", "running") and number == int(meta.get("round", 1))):
-                continue
-            summary = format_wakeup_summary(task, number, meta)
-        except (OSError, TypeError, ValueError):
+        announced = state["announced"].setdefault(task, [])
+        if seq in announced:
             continue
-        summaries.append(summary)
-        state["announced"].setdefault(task, []).append(number)
+        goal = v2_projection.get_projected_goal(conn, row["goal_id"])
+        attempt = next(r for r in goal["rounds"] if r["round_id"] == rid)
+        summaries.append(format_wakeup_summary(attempt, goal))
+        announced.append(seq)
     return summaries
 
 
 def update_state(state_path, conversation_id, transcript_path, state_root, live_input):
-    from telemetry import atomic_output, read_meta, utc_now
-
     state = read_meta(state_path) or {}
     if state and state.get("conversation_id") != conversation_id:
-        # The sanitized names can collide. Share the lock but keep a separate cursor.
         digest = hashlib.sha256(conversation_id.encode("utf-8", "surrogatepass")).hexdigest()
         state_path = state_path.with_name(f"{state_path.stem[:55]}~{digest}.json")
         state = read_meta(state_path) or {}
-    state.setdefault("announced", {})
-
     transcript = Path(transcript_path).expanduser()
-    info = transcript.stat()
-    if not stat.S_ISREG(info.st_mode):
+    if not stat.S_ISREG(transcript.stat().st_mode):
         return
-    if (
-        transcript_path == state.get("transcript_path")
-        and info.st_ino == state.get("transcript_ino")
-        and info.st_size == state.get("transcript_offset")
-        and not state["pending"]
-    ):
-        return
-
     with transcript.open("rb") as stream:
         info = os.fstat(stream.fileno())
-        if (
-            transcript_path != state.get("transcript_path")
-            or info.st_ino != state.get("transcript_ino")
-            or info.st_size < state["transcript_offset"]
-        ):
-            state = {
-                "conversation_id": conversation_id, "transcript_path": transcript_path, "transcript_ino": info.st_ino,
-                "transcript_offset": 0, "line_number": 0, "bg_tasks": [], "pending": {},
-                "recorded": state.get("recorded", {}), "announced": state["announced"], "expect_sync_result": False,
-            }
-        summaries = scan(stream, state_root, state, live_input)
-
-    state["updated_at"] = utc_now()
+        same_file = (transcript_path == state.get("transcript_path") and info.st_ino == state.get("transcript_ino")
+                     and info.st_size >= state.get("transcript_offset", 0))
+        offset = state.get("transcript_offset", 0) if same_file else 0
+        if same_file and info.st_size == offset and not (state.get("awaiting_reply") and live_input):
+            return
+        state = dict(conversation_id=conversation_id, transcript_path=transcript_path, transcript_ino=info.st_ino,
+                     transcript_offset=offset, bg_tasks=state.get("bg_tasks", []) if same_file else [],
+                     announced=state.get("announced", {}),
+                     awaiting_reply=state.get("awaiting_reply", {}) if same_file else {})
+        wakeups, replies = scan(stream, state, live_input)
+    summaries = []
+    if (wakeups or replies) and v2_store.v2_db_path(state_root).is_file():
+        with closing(v2_store.open_db(state_root)) as conn:
+            capture_replies(conn, state, replies)
+            summaries = wakeup_summaries(conn, state, wakeups)
+    elif not v2_store.v2_db_path(state_root).is_file():
+        state["awaiting_reply"].clear()
     with atomic_output(state_path) as output:
         json.dump(state, output)
     return summaries
 
 
 def main():
-    from castor_platform import configure_stdio, file_lock
-    from telemetry import default_state_root
-
     configure_stdio()
     payload = json.load(sys.stdin)
     if not isinstance(payload, dict) or payload.get("hookEventName") not in (None, "PreInvocation"):
@@ -329,15 +322,11 @@ def main():
     if not isinstance(conversation_id, str):
         conversation_id = ""
     state_root = default_state_root()
-    directory = state_root / "hook_state"
+    directory = v2_store.v2_root(state_root) / "hook_state"
     directory.mkdir(parents=True, exist_ok=True)
     state_path = directory / (safe_conversation_id(conversation_id) + ".json")
-    # Keep overlapping invocations from advancing the same cursor independently.
     with file_lock(state_path.with_suffix(".lock")):
         summaries = update_state(state_path, conversation_id, transcript_path, state_root, live_input)
-    from hook_v2 import wakeup_messages
-
-    summaries = (summaries or []) + wakeup_messages(state_root, conversation_id, transcript_path, live_input, user_prompt)
     if summaries:
         return {"injectSteps": [{"systemMessage": {
             "systemMessage": "", "metadata": {"user_markdown": "\n\n".join(summaries)},

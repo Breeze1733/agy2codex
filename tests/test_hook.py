@@ -15,6 +15,9 @@ SPEC = importlib.util.spec_from_file_location("castor_hook", HOOK)
 hook = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(hook)
 
+import v2_routing
+import v2_store
+
 
 def step(kind, content, **fields):
     return {"type": kind, "content": content, **fields}
@@ -31,12 +34,13 @@ def call(name, **args):
 def launch(background, tool="codex_dispatch"):
     return step("GENERIC", (
         f"Created At: 2026-11-28\nTool is running as a background task with task id: {background}\n"
-        f'Task Description: Called tool "mcp_codex-castor_{tool}" with arguments {{}}'
+        f'Task Description: Called tool "mcp_agy2codex_{tool}" with arguments {{}}'
     ), source="MODEL")
 
 
-def result(task, number=1, **fields):
-    return json.dumps({"task_id": task, "round": number, "status": "completed", **fields}, indent=2)
+def result(row):
+    return json.dumps(dict(schema_version=2, round_id=row["round_id"], goal_id=row["goal_id"], task_id=row["task_id"],
+                           task_seq=row["task_seq"], status=row["exec_status"], artifacts={}, workdir="/tmp"))
 
 
 def wakeup(background, body, *, sender_only=False):
@@ -57,84 +61,61 @@ def read(path):
 
 
 class HookUnitTests(unittest.TestCase):
-    def test_wakeup_summary_in_default_chinese_and_english(self):
-        meta = {
-            "round": 3, "status": "failed", "effective_model": "current", "effective_reasoning_effort": "high",
-            "rounds": [{"round": 2, "status": "completed", "model": "original", "reasoning_effort": "medium",
-                        "duration_seconds": 3, "usage": {"total_tokens": 1234}}],
-            "total_duration_seconds": 7, "total_usage": {"total_tokens": 5678},
-        }
-        with mock.patch.dict(os.environ):
-            os.environ.pop("CODEX_CASTOR_LANG", None)
-            self.assertEqual(
-                hook.format_wakeup_summary("task", 2, meta),
-                "> **[agy2codex 钩子 · 自动]** `task` (已完成) | `original` (`medium`) | "
-                "第 2 轮（返工 1 次） | 3.00s（累计 7.00s） | 1,234 tokens（累计 5,678）",
-            )
-            self.assertIn("第 1 轮 | 耗时 — | tokens —", hook.format_wakeup_summary("empty", 1, {}))
-            os.environ["CODEX_CASTOR_LANG"] = "en"
-            self.assertEqual(
-                hook.format_wakeup_summary("task", 2, meta),
-                "> **[agy2codex Hook · auto]** `task` (completed) | `original` (`medium`) | "
-                "Round 2 (1 rework) | 3.00s (total 7.00s) | 1,234 tokens (total 5,678)",
-            )
-
-    def test_safe_conversation_id(self):
-        self.assertEqual(hook.safe_conversation_id(".__team/ab :cd._"), "team_ab_cd")
-        self.assertEqual(hook.safe_conversation_id("../"), "default")
-        self.assertEqual(hook.safe_conversation_id("a" * 121), "a" * 120)
-
-    def test_discussion_round_labels_and_first_implementation(self):
-        meta = {"rounds": [{"round": n, "kind": kind} for n, kind in enumerate(
-            ("discuss", "discuss", "resume", "resume"), 1)]}
-        for lang, labels in (("zh", ["第 2 轮 · 讨论 |", "第 3 轮 |", "第 4 轮（返工 1 次）"]),
-                             ("en", ["Round 2 (discuss) |", "Round 3 |", "Round 4 (1 rework)"])):
-            with mock.patch.dict(os.environ, CODEX_CASTOR_LANG=lang):
-                for number, label in enumerate(labels, 2):
-                    self.assertIn(label, hook.format_wakeup_summary("design", number, meta))
-
     def test_user_prompt_removes_only_wrapping_newlines(self):
         self.assertEqual(hook.user_prompt("  plain input  \n"), "plain input")
         content = "header<USER_REQUEST>\r\n\r\n  保留  \n\r\n</USER_REQUEST>\n<ADDITIONAL_METADATA>"
         self.assertEqual(hook.user_prompt(content), "\r\n  保留  \n")
         self.assertEqual(hook.user_prompt("<USER_REQUEST> literal "), "<USER_REQUEST> literal")
 
-    def test_result_signature_and_invalid_rounds(self):
-        signature = ("artifacts", "workdir")
-        self.assertEqual(hook.result_round(result("ok", workdir="/tmp") + "\ntrailer", signature), ("ok", 1))
-        self.assertEqual(hook.result_round(result("ok", artifacts={})[:-3], signature), ("ok", 1))
-        for task, number in (("../escape", 1), (".", 1), ("..", 1), ("", 1), ("ok", 0), ("ok", True), ("ok", "1")):
-            with self.subTest(task=task, number=number):
-                self.assertIsNone(hook.result_round(result(task, number, artifacts={}), signature))
-        self.assertIsNone(hook.result_round(result("ok"), signature))
+    def test_bilingual_wakeup_summary(self):
+        row = dict(task_id="review", goal_seq=3, phase="audit", intent="continue", exec_status="completed",
+                   duration_seconds=155, usage={"total_tokens": 32500}, effective_model="gpt-6.3-astra",
+                   effective_effort="high")
+        goal = dict(title="优化\n 查询", quality_rework_count=1)
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(hook.format_wakeup_summary(row, goal),
+                             "> **agy2codex** 「优化 查询」的第 3 轮独立复核已完成，累计返工 1 次，"
+                             "使用 gpt-6.3-astra（high），耗时 2 分 35 秒，消耗 32.5K tokens。")
+            row.update(phase="implementation", exec_status="interrupted", title="a [link](x)", duration_seconds=59.99)
+            self.assertIn(r"「a \[link\](x)」的第 3 轮继续实施已中断", hook.format_wakeup_summary(row, goal))
+            os.environ["CODEX_CASTOR_LANG"] = "en"
+            self.assertIn("was interrupted during the follow-up", hook.format_wakeup_summary(row, goal))
+            self.assertIn("after 1m", hook.format_wakeup_summary(row, goal))
+            row.update(exec_status="cancelled", title="x" * 81, usage={"total_tokens": 1234567})
+            msg = hook.format_wakeup_summary(row, goal)
+            self.assertIn("cancelled", msg)
+            self.assertIn("x" * 79 + "…", msg)
+            self.assertIn("1.23M tokens", msg)
+            row.update(exec_status="failed", duration_seconds=3661)
+            self.assertIn("failed during", hook.format_wakeup_summary(row, goal))
+            self.assertIn("after 1h 1m 1s", hook.format_wakeup_summary(row, goal))
+
+    def test_safe_conversation_id(self):
+        self.assertEqual(hook.safe_conversation_id(".__team/ab :cd._"), "team_ab_cd")
+        self.assertEqual(hook.safe_conversation_id("../"), "default")
+        self.assertEqual(hook.safe_conversation_id("a" * 121), "a" * 120)
 
     def test_background_tracking_is_deduplicated_and_bounded(self):
-        state = {"bg_tasks": [], "expect_sync_result": True}
+        state = {"bg_tasks": []}
         for background in [*(f"conv/task-{index}" for index in range(51)), "conv/task-1"]:
             hook.completed_round("GENERIC", launch(background)["content"], state)
         hook.completed_round("GENERIC", launch("conv/unrelated", "other_tool")["content"], state)
         self.assertEqual(state["bg_tasks"], [*(f"conv/task-{index}" for index in range(2, 51)), "conv/task-1"])
-        truncated = '{ "task_id": "known", "round": 3, "status": "comple'
+        truncated = '{"schema_version":2,"round_id":"abc","task_id":"known","task_seq":3,"status":"completed","report":'
         self.assertEqual(
-            hook.completed_round("SYSTEM_MESSAGE", wakeup("conv/task-1", truncated)["content"], state), ("known", 3),
+            hook.completed_round("SYSTEM_MESSAGE", wakeup("conv/task-1", truncated)["content"], state), ("known", 3, "abc"),
         )
         self.assertNotIn("conv/task-1", state["bg_tasks"])
+        self.assertIsNone(hook.completed_round("SYSTEM_MESSAGE", wakeup("unrelated", truncated)["content"], state))
 
-    def test_failed_feedback_does_not_prevent_other_captures(self):
-        state = {
-            "pending": {"missing": {"round": 1, "seen_line": 4}, "present": {"round": 2, "seen_line": 5}},
-            "recorded": {},
-            "transcript_offset": 0,
-            "line_number": 5,
-        }
-        with tempfile.TemporaryFile() as stream:
-            stream.write(json_line(user("reply")))
-            with mock.patch.object(hook, "can_capture", return_value=True), mock.patch(
-                "telemetry.record_feedback", side_effect=[OSError("write failed"), None],
-            ) as write:
-                hook.scan(stream, Path("/unused"), state, None)
-        self.assertEqual([item.args[1] for item in write.call_args_list], ["missing", "present"])
-        self.assertEqual(state["pending"], {})
+    def test_wakeup_requires_valid_round_identifiers_and_handles_truncated_results(self):
+        value = dict(schema_version=2, round_id="rid", task_id="stream", goal_id="gid", task_seq=3,
+                     status="completed", duration_seconds=0, artifacts={"events_file": "example"})
+        for body in (json.dumps(value), json.dumps(value)[:-6]):
+            self.assertEqual(hook.result_round(body, require_signature=True), ("stream", 3, "rid"))
+        for changes in ({"schema_version": 1}, {"round_id": "../rid"}, {"task_seq": 0}, {"task_seq": True}):
+            self.assertIsNone(hook.result_round(json.dumps({**value, **changes})))
+        self.assertIsNone(hook.result_round('{"task_id":"old","round":1,"status":"completed","artifacts":{}}'))
 
 
 class HookSubprocessTests(unittest.TestCase):
@@ -145,7 +126,8 @@ class HookSubprocessTests(unittest.TestCase):
         self.state_root = self.root / "castor"
         self.transcript = self.root / "transcript.jsonl"
         self.transcript.touch()
-        self.env = {**os.environ, "CODEX_CASTOR_STATE_DIR": str(self.state_root), "CODEX_CASTOR_LANG": "en"}
+        self.env = {**os.environ, "CODEX_CASTOR_LANG": "en", "CODEX_CASTOR_STATE_DIR": str(self.state_root), "CODEX_HOME": str(self.root)}
+        (self.root / "config.toml").write_text('model = "fixture"\n', encoding="utf-8")
 
     def invoke(self, live=None, *, conversation="conv", transcript=None, raw=None, script=HOOK, markdown=None, **fields):
         payload = {
@@ -171,342 +153,158 @@ class HookSubprocessTests(unittest.TestCase):
                 stream.write(json_line(entry))
 
     def state_path(self, conversation="conv"):
-        return self.state_root / "hook_state" / f"{hook.safe_conversation_id(conversation)}.json"
+        return self.state_root / "v2" / "hook_state" / f"{hook.safe_conversation_id(conversation)}.json"
 
-    def task(self, name, **fields):
-        path = self.state_root / "tasks" / name / "meta.json"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({
-            "task_id": name, "round": 1, "status": "completed", "duration_seconds": 1.0, **fields,
-        }), encoding="utf-8")
-        return path
+    def complete(self, task="task", *, goal=None, intent="new_goal", usage=None, duration=0):
+        if not hasattr(self, "db"):
+            self.db = v2_store.open_db(self.state_root)
+            self.addCleanup(self.db.close)
+        exists = self.db.execute("SELECT 1 FROM task_sessions WHERE task_id=?", (task,)).fetchone()
+        decision = v2_routing.route_decision(
+            self.db, workdir=self.root, task_id=task, goal_id=goal, kind="resume" if exists else "dispatch",
+            intent=intent, work_kind="fix", complexity="standard", codex_home=self.root, phase=None)
+        row, _ = v2_store.admit_round(self.db, decision_id=decision["decision_id"], operation_key=decision["operation_key"],
+                                      task_id=task, requested_workdir=self.root, selected_model="fixture",
+                                      selected_effort="medium", selection_origin="recommended")
+        v2_store.mark_round_running(self.db, row["round_id"], session_id="session-" + task)
+        return v2_store.settle_round(self.db, row["round_id"], exec_status="completed", duration_seconds=duration,
+                                     usage=usage)
 
-    def prompts(self, path):
-        return {
-            entry["round"]: entry["prompt"]
-            for entry in read(path).get("feedback", {}).get("user_first_prompts", [])
-        }
+    def complete_discussion(self):
+        self.db = v2_store.open_db(self.state_root)
+        self.addCleanup(self.db.close)
+        (self.root / "config.toml").write_text('model = "gpt-6.3-astra"\nmodel_reasoning_effort = "high"\n')
+        ticket = v2_routing.route_decision(self.db, workdir=self.root, kind="dispatch", intent="new_goal",
+                                           phase="discussion", work_kind="fix", complexity="standard", codex_home=self.root)
+        row, _ = v2_store.admit_round(self.db, decision_id=ticket["decision_id"], operation_key=ticket["operation_key"],
+                                      task_id="plan", requested_workdir=self.root, selected_model="gpt-6.3-astra",
+                                      selected_effort="high", selection_origin="recommended", permission_mode="read_only")
+        v2_store.mark_round_running(self.db, row["round_id"], session_id="design")
+        return v2_store.settle_round(self.db, row["round_id"], exec_status="completed")
 
-    def test_wakeup_announces_a_round_once_even_with_preexisting_reply_and_legacy_state(self):
-        task = self.task(
-            "finished", model="requested", effective_model="actual",
-            reasoning_effort="low", effective_reasoning_effort="high", usage={"total_tokens": 12345},
-            feedback={"user_first_prompts": [{"round": 1, "prompt": "already captured"}]},
-        )
-        self.append(user("initial"), launch("conv/background"))
-        self.invoke("initial")
-        legacy_state = read(self.state_path())
-        del legacy_state["announced"]
-        legacy_state["recorded"] = {"finished": [1]}
-        self.state_path().write_text(json.dumps(legacy_state), encoding="utf-8")
-
-        completion = wakeup("conv/background", result("finished", artifacts={}))
-        self.append(completion, completion)
-        self.invoke(
-            "initial",
-            markdown="> **[agy2codex Hook · auto]** `finished` (completed) | `actual` (`high`) | Round 1 | 1.00s | 12,345 tokens",
-        )
-        self.assertEqual(read(self.state_path())["announced"], {"finished": [1]})
-        self.invoke("initial")
-        self.append(completion)
-        self.invoke("initial")
-        self.append(user("new reply"))
-        self.invoke("new reply")
-        self.assertEqual(self.prompts(task), {1: "already captured"})
-
-    def test_multiple_rounds_for_same_task_use_round_metrics_and_cumulative_fallback(self):
-        self.task(
-            "reworked", round=4, status="running", model="requested", reasoning_effort="medium",
-            duration_seconds=99, usage={"total_tokens": 99999}, total_duration_seconds=12.01,
-            total_usage={"total_tokens": 10000},
-            rounds=[{"round": 2, "status": "completed", "model": "round-model", "reasoning_effort": "high",
-                     "duration_seconds": 3.5, "usage": {"input_tokens": 2000, "output_tokens": 345}},
-                    {"round": 3, "status": "failed", "duration_seconds": None, "usage": None}],
-        )
-        self.append(*(wakeup("unknown", result("reworked", number, artifacts={})) for number in (2, 3, 2)))
-        self.invoke(markdown=(
-            "> **[agy2codex Hook · auto]** `reworked` (completed) | `round-model` (`high`) | "
-            "Round 2 (1 rework) | 3.50s (total 12.01s) | 2,345 tokens (total 10,000)\n\n"
-            "> **[agy2codex Hook · auto]** `reworked` (failed) | `requested` (`medium`) | "
-            "Round 3 (2 reworks) | total 12.01s | total 10,000 tokens"
-        ))
-        self.assertEqual(read(self.state_path())["announced"], {"reworked": [2, 3]})
-
-    def test_discuss_background_wakeup_tracks_user_reply(self):
-        task = self.task("design", round=2, rounds=[{"round": 2, "kind": "discuss"}])
-        self.append(user("start"), call("mcp_agy2codex_codex_discuss"), launch("conv/design", "codex_discuss"))
-        self.invoke("start")
-        self.append(wakeup("conv/design", result("design", 2)))
-        self.invoke(markdown="> **[agy2codex Hook · auto]** `design` (completed) | `unknown` (`unknown`) | "
-                             "Round 2 (discuss) | 1.00s | tokens —")
-        self.append(user("approved"))
-        self.invoke("approved")
-        self.assertEqual(self.prompts(task), {2: "approved"})
-
-    def test_current_rework_falls_back_to_top_level_metrics_and_preserves_zero(self):
-        self.task(
-            "reworked", round=2, duration_seconds=0, total_duration_seconds=1.25,
-            usage={"total_tokens": 0}, total_usage={"total_tokens": 1234}, rounds=[{"round": 2}],
-        )
-        self.append(wakeup("unknown", result("reworked", 2, artifacts={})))
-        self.invoke(markdown=(
-            "> **[agy2codex Hook · auto]** `reworked` (completed) | `unknown` (`unknown`) | "
-            "Round 2 (1 rework) | 0.00s (total 1.25s) | 0 tokens (total 1,234)"
-        ))
-
-    def test_historical_completions_are_skipped_before_latest_user_input(self):
-        for name in ("old", "also-old", "fresh"):
-            self.task(name)
-        self.append(
-            wakeup("unknown", result("old", artifacts={})),
-            user("reply to old"),
-            wakeup("unknown", result("also-old", artifacts={})),
-            user(""),
-            wakeup("unknown", result("fresh", artifacts={})),
-            user("system continuation", source="SYSTEM"),
-        )
-        self.invoke(markdown=(
-            "> **[agy2codex Hook · auto]** `fresh` (completed) | `unknown` (`unknown`) | Round 1 | 1.00s | tokens —"
-        ))
-        self.assertEqual(read(self.state_path())["announced"], {"fresh": [1]})
-
-    def test_unavailable_metadata_does_not_hide_other_wakeups(self):
-        invalid = self.task("invalid")
-        invalid.write_text("{bad JSON", encoding="utf-8")
-        unreadable = self.task("unreadable")
-        unreadable.unlink()
-        unreadable.mkdir()
-        self.task("running", round="2", status="running")
-        self.task("starting", status="starting")
-        self.task("sparse", status=None, duration_seconds=None)
-        self.append(*(wakeup("unknown", result(name, number, artifacts={})) for name, number in (
-            ("invalid", 1), ("unreadable", 1), ("running", 2), ("starting", 1), ("missing", 1), ("sparse", 1),
-        )))
-        self.invoke(markdown="> **[agy2codex Hook · auto]** `sparse` (unknown) | `unknown` (`unknown`) | Round 1 | duration — | tokens —")
-        self.assertEqual(read(self.state_path())["announced"], {"sparse": [1]})
-
-    def test_parallel_background_rounds_capture_identical_wrapped_reply_verbatim(self):
-        first = self.task("first", feedback={"rating": 4, "notes": "Monitor note"})
-        second = self.task("second")
-        prompt = "  保留空格\n和换行  "
-        wrapped = f"<USER_REQUEST>\r\n{prompt}\r\n</USER_REQUEST>\n<ADDITIONAL_METADATA>context"
-        self.append(user(wrapped), launch("conv/task-656"), launch("conv/task-657"))
-        self.invoke(prompt)
-        self.assertEqual(read(self.state_path())["bg_tasks"], ["conv/task-656", "conv/task-657"])
-
-        self.append(
-            wakeup("conv/task-656", result("first") + "\ntrailer"),
-            wakeup("conv/task-657", result("second"), sender_only=True),
-            user("system continuation", source="SYSTEM"),
-        )
-        self.invoke(prompt, markdown=(
-            "> **[agy2codex Hook · auto]** `first` (completed) | `unknown` (`unknown`) | Round 1 | 1.00s | tokens —\n\n"
-            "> **[agy2codex Hook · auto]** `second` (completed) | `unknown` (`unknown`) | Round 1 | 1.00s | tokens —"
-        ))
-        state = read(self.state_path())
-        self.assertEqual(state["announced"], {"first": [1], "second": [1]})
-        self.assertEqual(state["bg_tasks"], [])
-        self.assertEqual(state["pending"], {
-            "first": {"round": 1, "seen_line": 4, "baseline_user_input": prompt},
-            "second": {"round": 1, "seen_line": 5, "baseline_user_input": prompt},
-        })
-        self.assertEqual(self.prompts(first), {})
-        self.append(user(wrapped))
-        self.invoke(prompt)
-        self.assertEqual(self.prompts(first), {1: prompt})
-        self.assertEqual(self.prompts(second), {1: prompt})
-        self.assertEqual(read(first)["feedback"]["rating"], 4)
-        self.assertEqual(read(first)["feedback"]["notes"], "Monitor note")
-        self.assertEqual(read(first)["rounds"][0]["user_first_prompt"], prompt)
-        state_path = self.state_path()
-        state = read(state_path)
-        self.assertEqual(state["recorded"], {"first": [1], "second": [1]})
-        self.assertEqual(state["pending"], {})
-        self.assertEqual(state["transcript_offset"], self.transcript.stat().st_size)
-        self.assertEqual(state["line_number"], 7)
-        for name in ("telemetry.jsonl", "telemetry.csv", "report.md"):
-            self.assertTrue((self.state_root / name).is_file(), name)
-        info = state_path.stat()
-        self.invoke(prompt)
-        self.assertEqual((state_path.stat().st_ino, state_path.stat().st_mtime_ns), (info.st_ino, info.st_mtime_ns))
-
-    def test_last_user_input_fallback_only_when_baseline_is_known_and_changes(self):
-        task = self.task("fallback")
-        self.append(wakeup("unknown", result("fallback", workdir="/tmp")))
-        self.invoke("original", markdown=(
-            "> **[agy2codex Hook · auto]** `fallback` (completed) | `unknown` (`unknown`) | Round 1 | 1.00s | tokens —"
-        ))
-        self.invoke("original")
-        self.assertEqual(self.prompts(task), {})
-        self.append(wakeup("unknown", result("fallback", workdir="/tmp")))
-        self.invoke("  New\nreply  ")
-        self.assertEqual(self.prompts(task), {1: "  New\nreply  "})
-        original = task.read_bytes()
-        self.append(user("New\nreply"))
-        self.invoke("New\nreply")
-        self.assertEqual(task.read_bytes(), original)
-
-        unknown = self.task("unknown-baseline")
-        self.append(wakeup("unknown", result("unknown-baseline", duration_seconds=1)))
-        self.invoke(markdown=(
-            "> **[agy2codex Hook · auto]** `unknown-baseline` (completed) | `unknown` (`unknown`) | Round 1 | 1.00s | tokens —"
-        ))
-        self.invoke("ahead of transcript")
-        self.assertEqual(self.prompts(unknown), {})
-        self.append(user("ahead of transcript", source=None))
+    def test_first_reply_is_separate_from_reviews_and_only_recorded_once(self):
+        row = self.complete_discussion()
+        self.append(user("request"), launch("conv/bg", "codex_discuss"), wakeup("conv/bg", result(row)))
+        self.invoke(markdown="> **agy2codex** finished the read-only discussion for `plan` with gpt-6.3-astra (high).")
+        self.append(user("<USER_REQUEST>\n确认方案\n</USER_REQUEST>"), user("another message"))
         self.invoke()
-        self.assertEqual(self.prompts(unknown), {1: "ahead of transcript"})
+        self.assertEqual([r[0] for r in self.db.execute("SELECT reply FROM user_replies")], ["确认方案"])
+        self.assertEqual(self.db.execute("SELECT count(*) FROM assessments").fetchone()[0], 0)
 
-    def test_sync_dispatch_and_auto_resume_use_latest_round(self):
-        task = self.task("two-rounds", round=2)
-        direct = self.task("direct")
-        unrelated = self.task("unrelated")
-        self.append(
-            user("initial"),
-            call("mcp_codex-castor_codex_dispatch"),
-            step("GENERIC", result("two-rounds", artifacts={})),
-            step("GENERIC", result("direct", artifacts={})),
-            call("other_tool"),
-            step("GENERIC", result("unrelated", artifacts={})),
-        )
-        self.invoke("initial")
-        self.assertEqual(read(self.state_path())["pending"]["two-rounds"]["round"], 1)
-        self.append(call("call_mcp_tool", ToolName="codex_resume"))
-        self.invoke("initial")
-        self.assertTrue(read(self.state_path())["expect_sync_result"])
-        self.append(
-            step("GENERIC", "Tool result:\n" + result("two-rounds", 2, artifacts={})[:-3]),
-            wakeup("unknown", result("two-rounds", artifacts={})),
-            user("  rework again  "),
-        )
-        self.invoke("rework again")
-        self.assertEqual(self.prompts(task), {2: "rework again"})
-        self.assertEqual(self.prompts(direct), {1: "rework again"})
-        self.assertEqual(self.prompts(unrelated), {})
-        self.assertFalse(read(self.state_path())["expect_sync_result"])
+    def test_capture_disabled_keeps_chinese_wakeups_without_storing_reply(self):
+        row = self.complete_discussion()
+        self.env.pop("CODEX_CASTOR_LANG")
+        self.env["AGY2CODEX_CAPTURE_REPLIES"] = "0"
+        self.append(user("request"), launch("conv/bg", "codex_discuss"), wakeup("conv/bg", result(row)))
+        self.invoke(markdown="> **agy2codex** `plan`的只读讨论已完成，使用 gpt-6.3-astra（high）。")
+        self.assertEqual(read(self.state_path())["awaiting_reply"], {})
+        self.assertFalse((self.state_root / "hook_state").exists())
+        self.append(user("private reply"))
+        self.invoke()
+        self.assertEqual(self.db.execute("SELECT count(*) FROM user_replies").fetchone()[0], 0)
 
-    def test_unflushed_and_malformed_lines_do_not_lose_the_cursor(self):
-        task = self.task("truncated")
-        wake = json_line(wakeup("unknown", result("truncated", artifacts={"info": "中"})[:-6]))
-        with self.transcript.open("ab") as stream:
-            stream.write(b"{malformed\n" + wake[:-1])
-        self.invoke("initial")
-        state = read(self.state_path())
-        self.assertEqual(state["transcript_offset"], len(b"{malformed\n"))
-        self.assertEqual(state["line_number"], 1)
-        self.assertEqual(state["pending"], {})
+    def test_wakeup_announced_once_without_modifying_round_or_storing_user_text(self):
+        row = self.complete(usage={"input_tokens": 1000, "output_tokens": 25}, duration=3.5)
+        self.append(user("original request"), launch("conv/bg"), wakeup("conv/bg", result(row)))
+        self.invoke(markdown="> **agy2codex** finished the implementation for `task` with fixture (medium) in 3.5s using 1,025 tokens.")
+        self.assertEqual(v2_store.decode_round(self.db.execute("SELECT * FROM rounds").fetchone()), row)
+        self.invoke("sensitive reply")
+        self.append(user("sensitive reply"), wakeup("conv/bg", result(row)))
+        self.invoke()
+        self.assertEqual(self.db.execute("SELECT count(*) FROM assessments").fetchone()[0], 0)
+        cursor = read(self.state_path())
+        for key in ("pending", "recorded", "baseline_user_input", "user_first_prompt",
+                    "linked_rounds", "dispatched_tasks", "expect_sync_result"):
+            self.assertNotIn(key, cursor)
+        for file in self.state_root.rglob("*"):
+            if file.is_file():
+                self.assertNotIn(b"sensitive reply", file.read_bytes())
+                self.assertNotIn(b"original request", file.read_bytes())
 
-        with self.transcript.open("ab") as stream:
-            stream.write(wake[-1:] + json_line(user("first reply")))
-        self.invoke("first reply")
-        self.assertEqual(self.prompts(task), {1: "first reply"})
+    def test_resume_new_goal_and_repair_have_independent_rework_counts(self):
+        first = self.complete()
+        v2_store.record_orchestrator_review(self.db, round_id=first["round_id"], action="reject",
+                                             verification_result="verified_fail", root_cause="spec_gap", severity="minor")
+        repair = self.complete(goal=first["goal_id"], intent="repair", usage={"total_tokens": 0})
+        fresh = self.complete(usage={"output_tokens": 3}, duration=None)
+        self.append(wakeup("conv/a", result(repair)), wakeup("conv/b", result(fresh), sender_only=True))
+        self.invoke(markdown="> **agy2codex** finished the repair for `task` (attempt 2, 1 rework) with fixture (medium) in 0s using 0 tokens.\n\n"
+                             "> **agy2codex** finished the implementation for `task` with fixture (medium).")
+        self.assertEqual(fresh["task_seq"], 3)
+        self.assertEqual(read(self.state_path())["announced"], {"task": [2, 3]})
+
+    def test_v1_wakeups_and_files_are_ignored(self):
+        old = self.state_root / "tasks" / "task" / "meta.json"
+        old.parent.mkdir(parents=True)
+        old.write_text('{"status":"completed","round":1}')
+        cursor = self.state_root / "hook_state" / "conv.json"
+        cursor.parent.mkdir()
+        cursor.write_text('{"pending":{"task":{"round":1}}}')
+        ledger = self.state_root / "telemetry.jsonl"
+        ledger.write_text("untouched")
+        self.append(launch("conv/old"), wakeup("conv/old", '{"task_id":"task","round":1,"status":"completed"}'),
+                    user("new message"))
+        self.invoke()
+        self.assertFalse(v2_store.v2_db_path(self.state_root).exists())
+        self.assertEqual(read(old), {"status": "completed", "round": 1})
+        self.assertIn("pending", read(cursor))
+        self.assertEqual(ledger.read_text(), "untouched")
+        self.assertEqual(read(self.state_path())["announced"], {})
+
+    def test_old_cursor_keeps_deduplication_across_update_and_rotation(self):
+        first = self.complete()
+        second = self.complete()
+        self.append(wakeup("conv/first", result(first)), launch("conv/second", "codex_resume"))
+        self.invoke(markdown="> **agy2codex** finished the implementation for `task` with fixture (medium) in 0s.")
+        cursor = read(self.state_path())
+        cursor.update(dispatched_tasks=["unrelated"], linked_rounds=[first["round_id"]], expect_sync_result=True)
+        self.state_path().write_text(json.dumps(cursor))
+        payload = json.loads(result(second))
+        del payload["workdir"], payload["artifacts"]
+        self.append(wakeup("conv/first", result(first)), wakeup("conv/second", json.dumps(payload)))
+        self.invoke(markdown="> **agy2codex** finished the implementation for `task` with fixture (medium) in 0s.")
+        cursor = read(self.state_path())
+        self.assertEqual(cursor["announced"], {"task": [1, 2]})
+        self.assertFalse({"dispatched_tasks", "linked_rounds", "expect_sync_result"} & cursor.keys())
+        self.transcript.write_bytes(json_line(wakeup("conv/first", result(first))))
+        self.invoke()
         self.assertEqual(read(self.state_path())["transcript_offset"], self.transcript.stat().st_size)
 
-    def test_validates_metadata_and_leaves_existing_feedback_in_place(self):
-        running = self.task("running", status="running")
-        prior = self.task("prior", status="starting", round=2)
-        from_feedback = self.task("existing-feedback", feedback={"user_first_prompts": [{"round": 1, "prompt": "old"}]})
-        from_rounds = self.task("existing-round", rounds=[{"round": 1, "user_first_prompt": "old"}])
-        false_match = self.task("unrelated")
-        originals = {path: path.read_bytes() for path in (running, from_feedback, from_rounds, false_match)}
-        self.append(
-            user("before"),
-            wakeup("unknown", result("unrelated")),
-            *(wakeup("unknown", result(name, artifacts={})) for name in (
-                "running", "prior", "existing-feedback", "existing-round", "missing", "../unsafe",
-            )),
-            wakeup("unknown", result("prior", 2, artifacts={})),
-            user("accepted"),
-        )
-        self.invoke("accepted")
-        self.assertEqual(self.prompts(prior), {1: "accepted"})
-        self.assertEqual({path: path.read_bytes() for path in originals}, originals)
-        self.assertEqual(read(self.state_path())["recorded"], {"prior": [1]})
+    def test_ignores_dispatch_sync_results_old_turns_and_mismatched_rounds(self):
+        row = self.complete()
+        self.append(call("codex_dispatch", task_id=row["task_id"]), step("GENERIC", result(row)),
+                    wakeup("conv/old", result(row)), user("historical"),
+                    wakeup("conv/wrong", result({**row, "task_seq": 2})),
+                    wakeup("conv/other", result({**row, "task_id": "unrelated"})))
+        self.invoke()
+        self.assertEqual(read(self.state_path())["announced"], {})
+        self.assertEqual(v2_store.decode_round(self.db.execute("SELECT * FROM rounds").fetchone()), row)
 
-    def test_compaction_rotation_and_path_changes_clear_pending_but_keep_recorded(self):
-        for method in ("shrink", "replace", "switch"):
-            with self.subTest(method=method):
-                done = self.task(f"done-{method}")
-                discarded = self.task(f"discarded-{method}")
-                new = self.task(f"new-{method}")
-                transcript = self.root / f"{method}.jsonl"
-                transcript.touch()
-                self.append(
-                    user("p" * 1500), wakeup("unknown", result(done.parent.name, artifacts={})), user("original reply"),
-                    launch("conv/background"), wakeup("unknown", result(discarded.parent.name, artifacts={})),
-                    call("mcp_codex-castor_codex_resume"), transcript=transcript,
-                )
-                self.invoke("original reply", conversation=method, transcript=transcript, markdown=(
-                    f"> **[agy2codex Hook · auto]** `{discarded.parent.name}` (completed) | `unknown` (`unknown`) | "
-                    "Round 1 | 1.00s | tokens —"
-                ))
-                before = read(self.state_path(method))
-                self.assertIn(discarded.parent.name, before["pending"])
-                self.assertEqual(before["bg_tasks"], ["conv/background"])
-                self.assertTrue(before["expect_sync_result"])
-                # Remove the metadata prompt to verify the hook also remembers the captured round.
-                self.task(done.parent.name)
-                new_lines = b"".join(map(json_line, (
-                    wakeup("unknown", result(done.parent.name, artifacts={})),
-                    wakeup("unknown", result(new.parent.name, artifacts={})),
-                    user("new reply"),
-                )))
-                if method == "shrink":
-                    transcript.write_bytes(new_lines)
-                elif method == "replace":
-                    replacement = transcript.with_suffix(".new")
-                    replacement.write_bytes(json_line(user("p" * 3000)) + new_lines)
-                    replacement.replace(transcript)
-                else:
-                    transcript = transcript.with_suffix(".new")
-                    transcript.write_bytes(new_lines)
-                self.invoke("new reply", conversation=method, transcript=transcript)
-                after = read(self.state_path(method))
-                self.assertEqual(after["recorded"], {done.parent.name: [1], new.parent.name: [1]})
-                self.assertEqual(after["announced"], {discarded.parent.name: [1]})
-                self.assertEqual(after["pending"], {})
-                self.assertEqual(after["bg_tasks"], [])
-                self.assertFalse(after["expect_sync_result"])
-                self.assertEqual(after["transcript_offset"], len(transcript.read_bytes()))
-                self.assertEqual(self.prompts(discarded), {})
-                self.assertEqual(self.prompts(new), {1: "new reply"})
-                self.append(wakeup("unknown", result(discarded.parent.name, artifacts={})), transcript=transcript)
-                self.invoke("new reply", conversation=method, transcript=transcript)
+    def test_wakeup_after_incomplete_and_malformed_lines(self):
+        row = self.complete()
+        part = json_line(wakeup("conv/bg", result(row)))
+        with self.transcript.open("ab") as stream:
+            stream.write(b"broken\n" + part[:-1])
+        self.invoke()
+        self.assertEqual(read(self.state_path())["transcript_offset"], len(b"broken\n"))
+        with self.transcript.open("ab") as stream:
+            stream.write(b"\n")
+        self.invoke(markdown="> **agy2codex** finished the implementation for `task` with fixture (medium) in 0s.")
+        self.assertEqual(read(self.state_path())["transcript_offset"], self.transcript.stat().st_size)
 
-    def test_conversations_have_isolated_state_even_with_colliding_safe_ids(self):
-        pending = self.task("only-a")
-        other = self.task("only-b")
-        transcript_b = self.root / "other.jsonl"
-        self.append(user("baseline"), wakeup("unknown", result("only-a", artifacts={})))
-        self.invoke("baseline", conversation="conv/a", markdown=(
-            "> **[agy2codex Hook · auto]** `only-a` (completed) | `unknown` (`unknown`) | Round 1 | 1.00s | tokens —"
-        ))
-        self.append(
-            user("unrelated message"), wakeup("unknown", result("only-b", artifacts={})), transcript=transcript_b,
-        )
-        self.invoke("unrelated message", conversation="conv?a", transcript=transcript_b, markdown=(
-            "> **[agy2codex Hook · auto]** `only-b` (completed) | `unknown` (`unknown`) | Round 1 | 1.00s | tokens —"
-        ))
-        self.assertEqual(self.prompts(pending), {})
-        self.invoke("reply to A", conversation="conv/a")
-        self.assertEqual(self.prompts(pending), {1: "reply to A"})
-        self.assertEqual(self.prompts(other), {})
-        self.invoke("reply to B", conversation="conv?a", transcript=transcript_b)
-        self.assertEqual(self.prompts(other), {1: "reply to B"})
+    def test_colliding_safe_ids_have_independent_cursors(self):
+        self.append(user("hello"))
+        self.invoke(conversation="a b")
+        self.invoke(conversation="a_b")
+        self.assertEqual({read(p)["conversation_id"] for p in self.state_path().parent.glob("*.json")}, {"a b", "a_b"})
 
-    def test_fail_open_for_invalid_inputs_and_unreadable_dependencies(self):
+    def test_invalid_requests_fail_open(self):
         for raw in ("", "{bad JSON", "[]", "null", '{"transcriptPath": 7}'):
-            with self.subTest(raw=raw):
-                self.invoke(raw=raw)
+            self.invoke(raw=raw)
         self.invoke(hookEventName="PostInvocation")
         self.assertFalse(self.state_root.exists())
         self.invoke(transcript=self.root / "no-file")
         self.invoke(transcript=self.root)
-        if hasattr(os, "mkfifo"):
-            fifo = self.root / "fifo"
-            os.mkfifo(fifo)
-            self.invoke(transcript=fifo)
-        self.invoke(transcriptPath="bad\0path")
         self.assertFalse(self.state_path().exists())
         standalone = self.root / "hook.py"
         standalone.write_bytes(HOOK.read_bytes())

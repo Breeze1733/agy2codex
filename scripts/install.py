@@ -15,11 +15,15 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "mcp"))
 
+import windows_process
 from castor_platform import (
     INSTALL_NAMESPACE, SERVER_NAME, WINDOWS, command_targets, configure_stdio, executable_path,
-    find_codex as discover_codex, python_shell_command, replace_file,
+    find_codex as discover_codex, python_shell_command, read_json_file, replace_file,
 )
 
+WINDOWS_CDP_SHORTCUT_NAME = "Antigravity (agy2codex).lnk"
+WINDOWS_CDP_ARGUMENTS = "--remote-debugging-port=0"
+WINDOWS_CDP_SHORTCUT_DESCRIPTION = "Launch Antigravity with local CDP enabled for agy2codex"
 START_MARKER = "<!-- codex-castor:start -->"
 END_MARKER = "<!-- codex-castor:end -->"
 LEGACY_REPLY_RULE = (
@@ -123,6 +127,11 @@ def config_update(data, entry):
         del servers[SERVER_NAME]
     else:
         servers = data.setdefault("mcpServers", {})
+        # Reinstalling to add a launcher must keep the user's MCP environment.
+        previous = servers.get(SERVER_NAME)
+        if isinstance(previous, dict) and isinstance(previous.get("env"), dict):
+            custom = {k: v for k, v in previous["env"].items() if isinstance(v, str)}
+            entry["env"] = {**custom, **entry["env"]}
         if json.dumps(servers.get(SERVER_NAME), sort_keys=True) == json.dumps(entry, sort_keys=True):
             return None
         servers[SERVER_NAME] = entry
@@ -295,6 +304,94 @@ def remove_directory(path, dry_run):
             shutil.rmtree(path)
 
 
+def windows_start_menu():
+    appdata = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
+    return appdata / "Microsoft" / "Windows" / "Start Menu" / "Programs"
+
+
+def probe_antigravity_shortcuts():
+    try:
+        directories = windows_process.shortcut_search_dirs()
+    except OSError:
+        return None
+    for directory in directories:
+        try:
+            for shortcut in directory.rglob("Antigravity.lnk"):
+                try:
+                    path = Path(windows_process.read_shortcut(shortcut)["target_path"])
+                    if path.name.lower() == "antigravity.exe" and path.is_file():
+                        return path.resolve()
+                except OSError:
+                    continue
+        except OSError:
+            continue
+    return None
+
+
+def find_antigravity_exe(explicit=None, *, probe_shortcuts=True):
+    if explicit is not None:
+        try:
+            path = Path(explicit).expanduser().resolve()
+            if path.name.lower().endswith(".exe") and path.is_file():
+                return path
+        except (OSError, RuntimeError, ValueError):
+            pass
+        raise ValueError(f"Expected an existing Antigravity .exe file: {explicit}")
+
+    for variable, relative in (
+        ("LOCALAPPDATA", "Programs/Antigravity/Antigravity.exe"),
+        ("LOCALAPPDATA", "Antigravity/Antigravity.exe"),
+        ("ProgramFiles", "Antigravity/Antigravity.exe"),
+        ("ProgramFiles(x86)", "Antigravity/Antigravity.exe"),
+    ):
+        if os.environ.get(variable):
+            path = Path(os.environ[variable]) / relative
+            if path.is_file():
+                return path.resolve()
+
+    if not probe_shortcuts:
+        # A dry run may defer shortcut-based discovery until the actual install.
+        return None
+    target = probe_antigravity_shortcuts()
+    if target is not None:
+        return target
+    raise ValueError(r"Antigravity.exe not found. Specify --antigravity-exe 'C:\path\to\Antigravity.exe'.")
+
+
+def create_windows_cdp_shortcut(shortcut_path, target_exe):
+    try:
+        shortcut_path.parent.mkdir(parents=True, exist_ok=True)
+        windows_process.create_shortcut(
+            shortcut_path, target_exe, arguments=WINDOWS_CDP_ARGUMENTS,
+            working_directory=target_exe.parent, icon_path=target_exe,
+            icon_index=0, description=WINDOWS_CDP_SHORTCUT_DESCRIPTION,
+        )
+    except OSError as exc:
+        raise ValueError(f"Could not create Windows CDP shortcut {shortcut_path}: {exc}") from exc
+
+
+def recorded_windows_shortcut(install_dir):
+    try:
+        metadata = read_json_file(install_dir / "windows-shortcut.json")
+        value = metadata.get("shortcut_path") if isinstance(metadata, dict) else None
+        if not isinstance(value, str):
+            return None
+        path = Path(value)
+        if (path.is_absolute() and path.name == WINDOWS_CDP_SHORTCUT_NAME
+                and not path.is_symlink() and path.is_file()):
+            return path
+    except (OSError, ValueError, RecursionError):
+        pass
+    return None
+
+
+def remove_windows_shortcut(path, dry_run):
+    if path is not None:
+        print(f"Remove {path}")
+        if not dry_run:
+            path.unlink()
+
+
 def run(args):
     gemini = args.gemini_dir.expanduser().absolute()
     config_dir = gemini / "config"
@@ -307,6 +404,15 @@ def run(args):
     state_dir = gemini / INSTALL_NAMESPACE
     cli_settings = gemini / "antigravity-cli" / "settings.json"
     statusline_target = install_dir / "statusline.py"
+    shortcut_path = None
+    target_exe = None
+    previous_shortcut = None
+    if args.install_cdp_shortcut or args.uninstall:
+        previous_shortcut = recorded_windows_shortcut(install_dir)
+    if args.install_cdp_shortcut:
+        target_exe = find_antigravity_exe(args.antigravity_exe, probe_shortcuts=not args.dry_run)
+        shortcut_dir = args.shortcut_dir or windows_start_menu()
+        shortcut_path = shortcut_dir.expanduser().resolve() / WINDOWS_CDP_SHORTCUT_NAME
 
     # Read and validate configuration, rules, and sources before making changes.
     raw_config, config = read_config(config_path)
@@ -349,7 +455,6 @@ def run(args):
             ("scripts/watch_tui.py", install_dir / "watch_tui.py", 0o644),
             ("scripts/hook.py", hook_target, 0o755),
             ("mcp/tasks.html", install_dir / "tasks.html", 0o644),
-            ("scripts/hook_v2.py", install_dir / "hook_v2.py", 0o644),
             ("scripts/watch_legacy.py", install_dir / "watch_legacy.py", 0o644),
             ("scripts/statusline_legacy.py", install_dir / "statusline_legacy.py", 0o644),
             ("scripts/analytics_legacy.py", install_dir / "analytics_legacy.py", 0o644),
@@ -381,12 +486,24 @@ def run(args):
     if not args.uninstall:
         for artifact in artifacts:
             install_artifact(*artifact, args.dry_run)
-        # The old conversation archive resolver was installed alongside the server.
-        obsolete = install_dir / "agy_conversations.py"
-        if obsolete.is_file() or obsolete.is_symlink():
-            print(f"Remove {obsolete}")
+        for name in ("agy_conversations.py", "hook_v2.py"):
+            obsolete = install_dir / name
+            if obsolete.is_file() or obsolete.is_symlink():
+                print(f"Remove {obsolete}")
+                if not args.dry_run:
+                    obsolete.unlink()
+        if shortcut_path is not None:
+            target = target_exe if target_exe is not None else "Antigravity.exe (discover at install time)"
+            print(f"Create or update {shortcut_path} -> {target} {WINDOWS_CDP_ARGUMENTS}")
             if not args.dry_run:
-                obsolete.unlink()
+                create_windows_cdp_shortcut(shortcut_path, target_exe)
+            if previous_shortcut != shortcut_path:
+                remove_windows_shortcut(previous_shortcut, args.dry_run)
+            if not args.dry_run:
+                atomic_write(install_dir / "windows-shortcut.json", json_bytes({
+                    "shortcut_path": str(shortcut_path), "target_path": str(target_exe),
+                    "arguments": WINDOWS_CDP_ARGUMENTS,
+                }))
 
     write_config_update(config_path, raw_config, updated_config, args.dry_run)
     write_config_update(hooks_path, raw_hooks, updated_hooks, args.dry_run)
@@ -402,6 +519,7 @@ def run(args):
                 mode = stat.S_IMODE(rules_path.stat().st_mode) if original_rules is not None else 0o644
                 atomic_write(rules_path, updated_rules.encode("utf-8"), mode)
     if args.uninstall:
+        remove_windows_shortcut(previous_shortcut, args.dry_run)
         remove_directory(install_dir, args.dry_run)
         remove_directory(skill_dir, args.dry_run)
         if args.purge_state:
@@ -416,6 +534,13 @@ def run(args):
         print(f"Server, schema, and hook in {install_dir}")
         print(f"Skill in {skill_dir}")
         if WINDOWS:
+            if shortcut_path is not None:
+                print(f"CDP launcher: {shortcut_path}")
+                print("Fully quit Antigravity (Ctrl+Q and confirm), then launch Antigravity (agy2codex).")
+            else:
+                print("Windows auto-relaunch is disabled by default because Antigravity stays in the background "
+                      "on window close. Run py -3 scripts/install.py --install-cdp-shortcut "
+                      "or launch Antigravity with --remote-debugging-port=0 after fully quitting it.")
             escaped = str(gemini).replace("'", "''")
             print(f"Run py -3 scripts/doctor.py --gemini-dir '{escaped}'")
         else:
@@ -435,6 +560,9 @@ def main():
     parser.add_argument("--purge-state", action="store_true", help="Also remove runtime state when uninstalling")
     parser.add_argument("--install-statusline", action="store_true", help="Install and configure the Antigravity CLI status line")
     parser.add_argument("--force-statusline", action="store_true", help="Allow replacing a custom status line during installation")
+    parser.add_argument("--install-cdp-shortcut", action="store_true", help="Install a Windows launcher with local CDP enabled")
+    parser.add_argument("--antigravity-exe", type=Path, metavar="PATH", help="Antigravity executable for the CDP shortcut")
+    parser.add_argument("--shortcut-dir", type=Path, metavar="PATH", help="CDP shortcut directory (defaults to the Windows Start Menu)")
     args = parser.parse_args()
     if args.purge_state and not args.uninstall:
         parser.error("--purge-state requires --uninstall")
@@ -442,7 +570,15 @@ def main():
         parser.error("--install-statusline cannot be used with --uninstall")
     if args.force_statusline and not args.install_statusline:
         parser.error("--force-statusline requires --install-statusline")
+    if args.install_cdp_shortcut and args.uninstall:
+        parser.error("--install-cdp-shortcut cannot be used with --uninstall")
+    if args.antigravity_exe is not None and not args.install_cdp_shortcut:
+        parser.error("--antigravity-exe requires --install-cdp-shortcut")
+    if args.shortcut_dir is not None and not args.install_cdp_shortcut:
+        parser.error("--shortcut-dir requires --install-cdp-shortcut")
     try:
+        if args.install_cdp_shortcut and not WINDOWS:
+            raise ValueError("--install-cdp-shortcut is only supported on Windows.")
         run(args)
     except (OSError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
